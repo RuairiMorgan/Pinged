@@ -8,7 +8,7 @@ temporary = TemporaryDirectory(prefix='pinged-browser-')
 root = Path(__file__).resolve().parents[1]
 env = {**os.environ, 'PINGED_BROWSER_QA_STORE': str(Path(temporary.name) / 'state.json')}
 server = Popen(['node', '--input-type=module', '-e',
-  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; import {EbayDeferredError} from './server/ebayQuota.mjs'; const service=createPingService({store:new FilePollStore(process.env.PINGED_BROWSER_QA_STORE),ebayOnly:true,ebayConfigured:false,checker:async()=>{throw new EbayDeferredError('provider-rate-limit',Date.now()+3600000);}}); const api=createApiServer({service}); setInterval(()=>void service.runDue().catch(()=>{}),100).unref(); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
+  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; import {EbayDeferredError} from './server/ebayQuota.mjs'; const service=createPingService({store:new FilePollStore(process.env.PINGED_BROWSER_QA_STORE),ebayOnly:true,ebayConfigured:false,checker:async(_source,_keyword,options)=>{if(options.ebayCriteria.maxPrice===350)throw new EbayDeferredError('provider-rate-limit',Date.now()+3600000);return {status:'ok',matches:[],scan:{pages:1,scanned:2,totalReported:2,truncated:false,olderSkipped:2}};}}); const api=createApiServer({service}); setInterval(()=>void service.runDue().catch(()=>{}),100).unref(); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
 ], stdout=PIPE, text=True, cwd=root, env=env)
 try:
  port = int(server.stdout.readline().strip())
@@ -48,7 +48,17 @@ try:
   page.get_by_label('Maximum price (USD)').fill('250')
   page.get_by_role('button',name='Save changes').click()
   card.get_by_text('Up to 250 USD',exact=False).wait_for()
+  for _ in range(80):
+   state = json.loads(Path(env['PINGED_BROWSER_QA_STORE']).read_text())
+   if state['pings'][0].get('checks', {}).get('ebay', {}).get('lastSuccessfulScan'):
+    break
+   time.sleep(0.05)
+  else:
+   raise AssertionError('mock successful baseline was not persisted')
   page.reload()
+  card.get_by_text('Baseline established',exact=False).wait_for()
+  card.get_by_text('2 listings scanned',exact=False).wait_for()
+  card.get_by_text('Last success',exact=True).wait_for()
   card.get_by_text('Up to 250 USD',exact=False).wait_for()
   card.get_by_role('button',name='Pause').click()
   card.get_by_role('button',name='Resume').wait_for()
@@ -63,7 +73,7 @@ try:
   page.get_by_role('button',name='Save draft').click()
   page.get_by_text('Idea saved on this device.',exact=False).wait_for()
   assert not errors, errors
-  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> simulated rate-limit status -> pause/resume -> save draft; no page errors or horizontal overflow')
+  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft; no page errors or horizontal overflow')
   b.close()
 finally:
  server.terminate();server.wait();temporary.cleanup()

@@ -49,7 +49,11 @@ run at the same time. The probe has not yet been run against real eBay credentia
   experienced user. The supported values may vary by eBay category.
 - A silent baseline on creation, criteria edits and resume prevents a flood of
   existing listings. Later scans use listing IDs and available creation
-  timestamps to suppress repeats and older results. Old history is retained.
+  timestamps to suppress repeats and older results. The 2,000-ID cache now
+  persists a conservative date cutoff when dated IDs are evicted, preventing
+  those old listings from resurfacing as new after restart. On high-volume
+  searches this may omit delayed older listings; the dashboard explains it.
+  Existing historical undated/evicted records cannot be reconstructed.
 - The scheduler ticks every 30 seconds; each Ping is eligible at most every 15
   minutes by default, with durable scheduling and exponential failure backoff.
   Operators can set `PINGED_EBAY_POLL_MINUTES` from 1 to 60 after confirming
@@ -57,7 +61,10 @@ run at the same time. The probe has not yet been run against real eBay credentia
   limited to five pages (250 items); broad searches can miss results. Listings
   without a valid creation timestamp are skipped after baselining rather than
   incorrectly claimed as new. The UI reports both the scan cap and skipped
-  undated results. Narrow keywords improve coverage.
+  undated results. Narrow keywords improve coverage. The dashboard shows
+  current in-flight status, last successful scan, next eligible check, scanned
+  listings, reported total and new matches; a failed or deferred attempt never
+  replaces the last successful coverage data.
 - All production client requests (including OAuth and retry attempts) consume a
   shared rolling budget persisted in `data/ebay-quota.json`. By default this
   local operator cap is 1,000 requests per 24 hours and 30 per minute, **not
@@ -69,7 +76,11 @@ run at the same time. The probe has not yet been run against real eBay credentia
 - Prices are listing prices, not landed totals; shipping, taxes, currency
   conversion, item authenticity and final availability are not verified.
 - Three active free Pings, saved ideas, pause/resume, editing, folders, feedback
-  and optional push. No billing or paid plan was enabled.
+  and optional push. Each Ping retains its 100 newest unsaved discoveries and
+  up to 100 explicitly saved discoveries separately. Saved items are not
+  displaced by newer listings, and the save cap is disclosed. Discoveries
+  preserve the confirmed query and filters at discovery rather than incorrectly
+  inheriting later changes. No billing or paid plan was enabled.
 
 ## Local account and notification mode
 

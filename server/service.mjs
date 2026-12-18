@@ -7,6 +7,30 @@ import { EbayDeferredError } from './ebayQuota.mjs';
 
 const INTERVAL = 15 * 60_000;
 const MAX_INTERVAL = 24 * 60 * 60_000;
+const MAX_SEEN = 2000;
+const MAX_RECENT = 100;
+const MAX_SAVED = 100;
+const trimInbox = inbox => {
+  let recent = 0;
+  return inbox.filter(item => item.saved || recent++ < MAX_RECENT);
+};
+const validDate = date => typeof date === 'string' && Number.isFinite(Date.parse(date));
+function effectiveCutoff(ping) {
+  if (!ping.ebayBaseline || !validDate(ping.ebayBaselineAt)) return undefined;
+  const baseline = Date.parse(ping.ebayBaselineAt);
+  const floor = validDate(ping.ebayDedupFloorAt) ? Date.parse(ping.ebayDedupFloorAt) : baseline;
+  return new Date(Math.max(baseline, floor)).toISOString();
+}
+function scanSummary(scan) {
+  if (!scan || !Number.isInteger(scan.pages) || scan.pages < 1 || scan.pages > 5 ||
+    !Number.isInteger(scan.scanned) || scan.scanned < 0 || scan.scanned > 250) return null;
+  const summary = { pages: scan.pages, scanned: scan.scanned,
+    totalReported: Number.isSafeInteger(scan.totalReported) && scan.totalReported >= 0 ? scan.totalReported : null, truncated: scan.truncated === true };
+  for (const key of ['undatedSkipped', 'duplicateSkipped', 'olderSkipped', 'unsafeSkipped', 'priceSkipped']) {
+    summary[key] = Number.isInteger(scan[key]) && scan[key] >= 0 && scan[key] <= scan.scanned ? scan[key] : 0;
+  }
+  return summary;
+}
 const SUGGESTION_STOP_WORDS = new Set(['about', 'after', 'again', 'could', 'first', 'from', 'have', 'into', 'latest', 'more', 'news', 'report', 'says', 'their', 'there', 'these', 'this', 'update', 'what', 'when', 'where', 'which', 'with', 'would']);
 const bad = message => { throw Object.assign(new Error(message), { status: 400 }); };
 const find = (state, id) => {
@@ -20,6 +44,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
   if (!store?.transaction || !store?.read) throw new Error('Store required');
   if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 60_000 || pollIntervalMs > 60 * 60_000 || pollIntervalMs % 60_000) throw new Error('Invalid poll interval (1–60 minutes)');
   let running = null;
+  const inFlight = new Map();
   const eligible = ping => !ebayOnly || (ping.sourceIds.length === 1 && ping.sourceIds[0] === 'ebay');
   const activeCount = pings => pings.filter(p => p.enabled && eligible(p)).length;
   const ebayCriteria = input => {
@@ -65,7 +90,10 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
   }
   async function snapshot() {
     const state = await store.read();
-    return { pings: (state.pings || []).map(ping => eligible(ping) ? ping : { ...ping, enabled: false, unsupportedSource: true }), sources: Object.values(FEED_SOURCES).filter(source => !ebayOnly || source.id === 'ebay').map(({ id, name, status }) => ({ id, name, status: id === 'ebay' && !ebayConfigured ? 'credentials-required' : status })),
+    return { pings: (state.pings || []).map(ping => {
+      const { ebaySeenDates, ...visible } = ping;
+      return eligible(ping) ? { ...visible, checking: Boolean(ping.enabled && inFlight.get(ping.id) === (ping.activationRevision || 0)) } : { ...visible, enabled: false, unsupportedSource: true, checking: false };
+    }), sources: Object.values(FEED_SOURCES).filter(source => !ebayOnly || source.id === 'ebay').map(({ id, name, status }) => ({ id, name, status: id === 'ebay' && !ebayConfigured ? 'credentials-required' : status })),
       limits: { active: 3, sourcesPerPing: ebayOnly ? 1 : 3, pollIntervalMinutes: pollIntervalMs / 60_000 }, service: 'local-single-owner', notifications: push.status(state),
       learning: learningView(state) };
   }
@@ -135,6 +163,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
         ping.checks = {};
         ping.ebayBaseline = false;
         delete ping.ebayBaselineAt;
+        delete ping.ebayDedupFloorAt;
         ping.failures = 0;
         ping.nextDueAt = ping.enabled ? now() : ping.nextDueAt;
       }
@@ -149,7 +178,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
       if (enabled && !ping.enabled && activeCount(state.pings) >= 3) bad('Pause another Ping before resuming this one.');
       if (ping.enabled !== enabled) {
         ping.enabled = enabled;
-        if (enabled && ping.sourceIds.includes('ebay')) { ping.ebayBaseline = false; delete ping.ebayBaselineAt; ping.nextDueAt = now(); ping.failures = 0; }
+        if (enabled && ping.sourceIds.includes('ebay')) { ping.ebayBaseline = false; delete ping.ebayBaselineAt; delete ping.ebayDedupFloorAt; ping.nextDueAt = now(); ping.failures = 0; }
         ping.activationRevision = (ping.activationRevision || 0) + 1;
       }
       return ping;
@@ -164,7 +193,12 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
       const item = find(state, id).inbox.find(item => item.id === itemId);
       if (!item) throw Object.assign(new Error('Discovery not found'), { status: 404 });
       // Explicit preference only; never rewrite the Ping's keyword or sources.
-      if (value === 'saved') item.saved = !item.saved;
+      if (value === 'saved') {
+        const ping = find(state, id);
+        if (!item.saved && ping.inbox.filter(entry => entry.saved).length >= MAX_SAVED) bad('This Ping has 100 saved discoveries. Unsave one before saving another.');
+        item.saved = !item.saved;
+        ping.inbox = trimInbox(ping.inbox);
+      }
       else item.feedback = value === 'none' ? null : value;
       if (value !== 'saved' && state.learning?.enabled) {
         const profile = new Map();
@@ -209,13 +243,14 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
           return { ...structuredClone(ping), checkStartedAt: new Date(startedAt).toISOString() };
         });
         if (!reserved) continue;
+        inFlight.set(reserved.id, reserved.activationRevision || 0);
         for (const sourceId of reserved.sourceIds) {
           // Recheck pause/delete between sources, and discard results if paused in flight.
           const live = (await store.read()).pings?.find(p => p.id === reserved.id);
           if (!live?.enabled || !eligible(live) || (live.activationRevision || 0) !== (reserved.activationRevision || 0)) break;
           let result;
           try {
-            result = await checker(sourceId, reserved.keyword, { seen: new Set(reserved.seen), ...(sourceId === 'ebay' ? { ebayCriteria: reserved.ebayCriteria || normalizeEbayCriteria(), baselineAt: reserved.ebayBaseline ? reserved.ebayBaselineAt : undefined } : {}) });
+            result = await checker(sourceId, reserved.keyword, { seen: new Set([...(reserved.seen || []), ...(reserved.inbox || []).map(item => item.id)]), ...(sourceId === 'ebay' ? { ebayCriteria: reserved.ebayCriteria || normalizeEbayCriteria(), baselineAt: effectiveCutoff(reserved) } : {}) });
             if (result?.status !== 'ok' || !Array.isArray(result.matches)) throw new Error('Invalid check response');
           } catch (error) {
             result = sourceId === 'ebay' && error instanceof EbayDeferredError
@@ -228,7 +263,9 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
             const checkedAt = new Date(now()).toISOString();
             const baseline = sourceId === 'ebay' && (!ping.ebayBaseline || !Number.isFinite(Date.parse(ping.ebayBaselineAt)));
             const lastSuccessfulAt = result.status === 'ok' ? checkedAt : (ping.checks[sourceId]?.lastSuccessfulAt ?? (ping.checks[sourceId]?.status === 'ok' ? ping.checks[sourceId].checkedAt : null));
+            const previousScan = ping.checks[sourceId]?.lastSuccessfulScan;
             ping.checks[sourceId] = {
+              ...(previousScan ? { lastSuccessfulScan: previousScan } : {}),
               status: result.status, checkedAt, lastSuccessfulAt, newMatches: 0,
               ...(result.status === 'deferred' ? { reason: result.reason, retryAt: new Date(result.retryAt).toISOString() } : {}),
               ...(result.truncated ? { truncated: true } : {}),
@@ -236,24 +273,55 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
             };
             if (result.status === 'ok') {
               const seen = new Set(ping.seen);
+              const arrivals = [];
+              const retainedIds = new Set(ping.inbox.map(item => item.id));
+              const dates = sourceId === 'ebay' ? new Map(Object.entries(ping.ebaySeenDates || {})) : null;
+              // Migrate date evidence from durable inbox history, if available.
+              if (dates) for (const entry of ping.inbox) if (seen.has(entry.id) && validDate(entry.listedAt) && Date.parse(entry.listedAt) <= Date.parse(checkedAt) && !dates.has(entry.id)) dates.set(entry.id, entry.listedAt);
               for (const item of result.matches.slice(0, 250)) {
-                if (!item || typeof item.id !== 'string' || item.id.length > 128 || seen.has(item.id)) continue;
+                if (!item || typeof item.id !== 'string' || item.id.length > 128 || seen.has(item.id) || retainedIds.has(item.id)) continue;
                 let link;
                 try { link = new URL(item.link); } catch { continue; }
                 if (!['https:', 'http:'].includes(link.protocol) || link.username || link.password || typeof item.title !== 'string') continue;
                 seen.add(item.id);
+                if (dates && validDate(item.published) && Date.parse(item.published) <= Date.parse(checkedAt)) dates.set(item.id, item.published);
                 if (baseline) continue;
-                ping.inbox.unshift({ id: item.id, title: item.title.slice(0, 1000), link: link.href, summary: typeof item.summary === 'string' ? item.summary.slice(0, 4000) : '',
-                  sourceId, ...(sourceId === 'ebay' ? { listedAt: item.published ?? null, price: item.price ?? null, currency: item.currency ?? null } : {}), discoveredAt: checkedAt, saved: false, feedback: null });
+                arrivals.push({ id: item.id, title: item.title.slice(0, 1000), link: link.href, summary: typeof item.summary === 'string' ? item.summary.slice(0, 4000) : '',
+                  sourceId, matchedKeyword: reserved.keyword, ...(sourceId === 'ebay' ? { listedAt: item.published ?? null, price: item.price ?? null, currency: item.currency ?? null, matchedEbayCriteria: structuredClone(reserved.ebayCriteria || normalizeEbayCriteria()) } : {}), discoveredAt: checkedAt, saved: false, feedback: null });
                 ping.checks[sourceId].newMatches++;
               }
               if (sourceId === 'ebay' && baseline) {
                 ping.ebayBaseline = true;
                 ping.ebayBaselineAt = reserved.checkStartedAt;
               }
+              // Preserve the provider's newly-listed ordering inside a discovery batch.
+              ping.inbox = [...arrivals, ...ping.inbox];
               push.enqueue(state, ping, ping.checks[sourceId].newMatches);
-              ping.seen = [...seen].slice(-2000);
-              ping.inbox = ping.inbox.slice(0, 100);
+              const orderedIds = [...seen];
+              ping.seen = orderedIds.slice(-MAX_SEEN);
+              if (dates) {
+                // Keep dated evidence for the bounded cache. When an ID ages out,
+                // advance a conservative floor so it cannot be reported again
+                // just because its ID was evicted. This can omit delayed older
+                // discoveries on very busy searches; disclose the limit.
+                let floor = validDate(ping.ebayDedupFloorAt) ? Date.parse(ping.ebayDedupFloorAt) : 0;
+                const baselineTime = Date.parse(ping.ebayBaselineAt);
+                for (const id of orderedIds.slice(0, Math.max(0, orderedIds.length - MAX_SEEN))) {
+                  const date = dates.get(id);
+                  if (validDate(date)) {
+                    const time = Date.parse(date);
+                    if (time > baselineTime && time <= Date.parse(checkedAt)) floor = Math.max(floor, time);
+                  }
+                }
+                if (floor > baselineTime) ping.ebayDedupFloorAt = new Date(floor).toISOString();
+                ping.ebaySeenDates = Object.fromEntries(ping.seen.filter(id => dates.has(id)).map(id => [id, dates.get(id)]));
+                const scan = scanSummary(result.scan);
+                if (scan) ping.checks[sourceId].lastSuccessfulScan = {
+                  ...scan, checkedAt, baseline, newMatches: ping.checks[sourceId].newMatches,
+                  durationMs: Math.max(0, Date.parse(checkedAt) - Date.parse(reserved.checkStartedAt))
+                };
+              }
+              ping.inbox = trimInbox(ping.inbox);
             }
           });
         }
@@ -270,10 +338,11 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
           ping.nextDueAt = Math.max(ordinaryDue, ...deferred.map(check => Date.parse(check.retryAt)));
           results.push({ id: ping.id, status: failed ? 'error' : deferred.length ? 'deferred' : 'ok' });
         });
+        inFlight.delete(reserved.id);
       }
       await push.drain();
       return results;
-    })().finally(() => { running = null; });
+    })().finally(() => { inFlight.clear(); running = null; });
     return running;
   }
   return Object.freeze({ snapshot, exportData, create, update, setEnabled, remove, feedback, setLearning, resetLearning, dismissSuggestion, runDue, push });

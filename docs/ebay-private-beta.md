@@ -42,7 +42,9 @@ All credential and provider/device steps below require owner authorization.
   Inspect the actual listing, price, currency and buying option on eBay.
   Grade, language, year and authenticity remain user-verified.
 - [ ] Confirm duplicate discovery suppression, price filters, edit/pause/resume,
-  restart persistence, check status, and scan-limit / missing-date disclosures.
+  restart persistence, filtering history on saved discoveries, truthful last
+  successful scan metrics after deferral, and scan-limit / missing-date /
+  high-volume deduplication disclosures.
 - [ ] Compare coverage and latency with a manually reviewed eBay search. A
   broad search can exceed 250 scanned items or contain undated listings;
   narrow the search rather than claim full coverage.

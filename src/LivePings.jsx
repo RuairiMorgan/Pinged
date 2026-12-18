@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MARKETPLACES, normalizeEbayCriteria, describeEbayCriteria } from './ebayCriteria.js';
 import { buildSearchPlan } from './searchPlanner.js';
+import { monitorHealth, formatMoment } from './monitorHealth.js';
 import { enableBrowserPush, disconnectBrowserPush, supportsPush } from './browserPush.js';
 
 async function api(path, method = 'GET', body, accountId) {
@@ -29,20 +30,33 @@ const toCriteria = filters => normalizeEbayCriteria({
   ...(filters.conditionIds.trim() ? { conditionIds: filters.conditionIds.split(',').map(s => Number(s.trim())) } : {})
 });
 
-const checkLabel = (check, nextDueAt, enabled) => {
-  if (!check) return 'Awaiting first check';
-  const when = new Date(check.checkedAt).toLocaleString();
-  if (check.status === 'deferred') {
-    const reason = { 'local-quota': 'API budget reached', 'provider-rate-limit': 'eBay rate limited', 'provider-unavailable': 'eBay temporarily unavailable' }[check.reason] || 'Check deferred';
-    const retry = Math.max(Date.parse(check.retryAt) || 0, nextDueAt || 0);
-    return enabled ? `${reason} · next check ${new Date(retry).toLocaleString()}` : `${reason} · paused`;
-  }
-  return check.status === 'ok' ? `Checked ${when}` : `Check failed · will retry · ${when}`;
-};
+function CheckHealth({ ping, sourceId, sourceName }) {
+  const health = monitorHealth(ping, sourceId);
+  return <section className="check-health" aria-label={sourceName + ' monitoring status'}>
+    <p className="check-health-status"><strong>{sourceName} · {health.label}</strong>{health.checkStatus === 'deferred' && health.next && <> · next check {health.next}</>}</p>
+    <dl className="check-health-times">
+      <div><dt>Last success</dt><dd>{health.lastSuccess || 'Not yet'}</dd></div>
+      {health.latestAttempt && health.checkStatus !== 'ok' && <div><dt>Last attempt</dt><dd>{health.latestAttempt}</dd></div>}
+      {health.next && health.checkStatus !== 'deferred' && <div><dt>Next eligible check</dt><dd>{health.next}</dd></div>}
+    </dl>
+    {health.coverage && <p className="check-health-coverage">{health.checkStatus !== 'ok' ? 'Last successful scan: ' : ''}{health.coverage}</p>}
+    {health.warnings.map(warning => <p key={warning} className="check-health-warning">{warning}</p>)}
+  </section>;
+}
 
 export default function LivePings({ tab, draft, accountId }) {
   const client = (path, method, body) => api(path, method, body, accountId);
-  const [state, setState] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  const [state, setState] = useState(null), [error, setError] = useState(''), [networkError, setNetworkError] = useState(''), [busy, setBusy] = useState(false);
+  const mounted = useRef(false), refreshSequence = useRef(0);
+  async function refreshState() {
+    const sequence = ++refreshSequence.current;
+    try {
+      const result = await client('state');
+      if (mounted.current && sequence === refreshSequence.current) { setState(result); setNetworkError(''); }
+    } catch (reason) {
+      if (mounted.current && sequence === refreshSequence.current) setNetworkError(reason.message || 'Could not refresh monitoring status.');
+    }
+  }
   const [request, setRequest] = useState(''), [keyword, setKeyword] = useState(''), [folder, setFolder] = useState('Discoveries'), [editingId, setEditingId] = useState(null), [delivery, setDelivery] = useState('silent');
   const [filters, setFilters] = useState(() => formFilters()), [priceReview, setPriceReview] = useState(false);
   const setField = (key, value) => setFilters(old => ({ ...old, [key]: value }));
@@ -56,29 +70,34 @@ export default function LivePings({ tab, draft, accountId }) {
     }
   }, [draft]);
   useEffect(() => {
-    let mounted = true;
-    const refresh = () => client('state').then(result => { if (mounted) { setState(result); setError(''); } }).catch(reason => { if (mounted) setError(reason.message); });
-    void refresh(); const timer = setInterval(refresh, 10_000);
-    return () => { mounted = false; clearInterval(timer); };
+    mounted.current = true;
+    void refreshState(); const timer = setInterval(refreshState, 10_000);
+    return () => { mounted.current = false; refreshSequence.current++; clearInterval(timer); };
   }, [accountId]);
   async function act(path, method, body) {
     setBusy(true); setError('');
-    try { await client(path, method, body); setState(await client('state')); return true; }
+    try {
+      await client(path, method, body);
+      // A successful mutation stays successful even if the follow-up dashboard
+      // fetch fails; do not encourage duplicate submissions.
+      await refreshState();
+      return true;
+    }
     catch (reason) { setError(reason.message); return false; }
     finally { setBusy(false); }
   }
   const pings = state?.pings || [], active = pings.filter(p => p.enabled).length;
-  const items = pings.flatMap(p => p.inbox.map(item => ({ ...item, pingId: p.id, folder: p.folder, keyword: p.keyword }))).sort((a, b) => b.discoveredAt.localeCompare(a.discoveredAt));
+  const items = pings.flatMap(p => p.inbox.map(item => ({ ...item, pingId: p.id, folder: p.folder }))).sort((a, b) => b.discoveredAt.localeCompare(a.discoveredAt));
   if (tab === 'account') return null;
   return <section className="alerts-section live-pings" aria-label={tab === 'inbox' ? 'Discoveries' : 'Active Pings'}>
     <div className="section-heading"><div><span className="eyebrow">{tab === 'inbox' ? 'YOUR DISCOVERIES' : 'KEEP AN EYE ON IT'}</span><h2>{tab === 'inbox' ? 'Your inbox' : 'Active Pings'}</h2></div><span className="muted-label">{state ? `${active} of 3 free active Pings` : 'Monitoring service offline'}</span></div>
-    {error && <p className="error" role="alert">{error}</p>}
+    {networkError && <p className="error" role="alert">{state ? 'Monitoring status may be out of date. ' : ''}{networkError}</p>}{error && <p className="error" role="alert">{error}</p>}
     {state && tab === 'home' && <>
       {state.notifications.queueOverflow > 0 && <p className="error" role="alert">Some push alerts could not be queued because the local queue was full. Your discoveries remain in your inbox.</p>}
       <p>Start with one of your three most useful Pings. Saved ideas below don’t use an active slot.</p>
       {state.notifications.push && <div className="notice push-controls"><div><strong>Browser notifications</strong><p>Push is optional. Silent Pings stay in your inbox. {state.notifications.devices} connected device{state.notifications.devices === 1 ? '' : 's'}.</p><p className="helper-text">Notifications show a private, generic message. Accepted by the push provider does not confirm display on your device.</p></div><div className="card-actions"><button type="button" className="secondary-button" disabled={busy || !supportsPush()} onClick={async () => {
         setBusy(true); setError('');
-        try { const subscription = await enableBrowserPush(state.notifications.publicKey); await client('push/subscription', 'POST', subscription); setState(await client('state')); }
+        try { const subscription = await enableBrowserPush(state.notifications.publicKey); await client('push/subscription', 'POST', subscription); await refreshState(); }
         catch (reason) { setError(reason.message); }
         finally { setBusy(false); }
       }}>Enable on this browser</button><button type="button" className="text-button" disabled={busy} onClick={async () => {
@@ -113,12 +132,12 @@ export default function LivePings({ tab, draft, accountId }) {
       </form>
       {active >= 3 && <p className="helper-text">Your three free Pings are active. Pause one to try another; keep as many saved ideas as you like.</p>}
       <p className="helper-text">The local service checks eBay while running, at most every {state.limits.pollIntervalMinutes ?? 15} minute{(state.limits.pollIntervalMinutes ?? 15) === 1 ? '' : 's'}, subject to API availability and budget. The first successful scan sets a silent baseline. Price excludes shipping and taxes; grade and year are search terms, not verified facts.</p>
-      <div className="alert-list">{pings.map(p => <article className="alert-card" key={p.id}><div className="alert-card-top"><span className="draft-badge">{p.enabled ? 'Active' : 'Paused'} · {p.delivery === 'push' ? 'Push + inbox' : 'Silent Ping'}</span><span>{p.folder}</span></div><h3>{p.request}</h3><p>Search: “{p.keyword}”</p>{p.unsupportedSource ? <p>Legacy search · edit to use eBay before resuming.</p> : <p>{describeEbayCriteria(p.ebayCriteria)}</p>}{p.sourceIds.map(id => <p key={id}>{state.sources.find(s => s.id === id)?.name || id} · {checkLabel(p.checks[id], p.nextDueAt, p.enabled)}{p.checks[id]?.truncated && ' · scan limit reached'}{p.checks[id]?.undatedSkipped > 0 && ` · ${p.checks[id].undatedSkipped} unverified listing date(s) skipped`}</p>)}{p.delivery === 'push' && <p className="helper-text">{!state.notifications.devices ? 'No push devices connected; discoveries still reach your inbox.' : (() => { const latest = state.notifications.delivery.filter(event => event.pingId === p.id).at(-1); return latest ? ({ accepted: 'Latest push accepted by provider · device display unconfirmed', pending: 'Latest push queued · will retry if needed', sending: 'Latest push sending', failed: 'Latest push failed · discovery kept in inbox', cancelled: 'Latest push cancelled' }[latest.status]) : 'Push ready for new discoveries'; })()}</p>}<div className="card-actions"><button disabled={busy} className="text-button" onClick={() => { setEditingId(p.id); setRequest(p.request); setKeyword(p.keyword); setFolder(p.folder); setFilters(formFilters(p.ebayCriteria)); setPriceReview(false); setDelivery(p.delivery); document.getElementById('monitor-setup')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>Edit</button><button disabled={busy || p.unsupportedSource || (!p.enabled && active >= 3)} className="text-button" onClick={() => act('pings/' + p.id, 'PATCH', { enabled: !p.enabled })}>{p.enabled ? 'Pause' : 'Resume'}</button><button disabled={busy} className="text-button danger" onClick={() => act('pings/' + p.id, 'DELETE')}>Remove</button></div></article>)}</div>
+      <div className="alert-list">{pings.map(p => <article className="alert-card" key={p.id}><div className="alert-card-top"><span className="draft-badge">{p.enabled ? 'Active' : 'Paused'} · {p.delivery === 'push' ? 'Push + inbox' : 'Silent Ping'}</span><span>{p.folder}</span></div><h3>{p.request}</h3><p>Search: “{p.keyword}”</p>{p.unsupportedSource ? <p>Legacy search · edit to use eBay before resuming.</p> : <p>{describeEbayCriteria(p.ebayCriteria)}</p>}{!p.unsupportedSource && p.sourceIds.map(id => <CheckHealth key={id} ping={p} sourceId={id} sourceName={state.sources.find(s => s.id === id)?.name || id} />)}{p.delivery === 'push' && <p className="helper-text">{!state.notifications.devices ? 'No push devices connected; discoveries still reach your inbox.' : (() => { const latest = state.notifications.delivery.filter(event => event.pingId === p.id).at(-1); return latest ? ({ accepted: 'Latest push accepted by provider · device display unconfirmed', pending: 'Latest push queued · will retry if needed', sending: 'Latest push sending', failed: 'Latest push failed · discovery kept in inbox', cancelled: 'Latest push cancelled' }[latest.status]) : 'Push ready for new discoveries'; })()}</p>}<div className="card-actions"><button disabled={busy} className="text-button" onClick={() => { setEditingId(p.id); setRequest(p.request); setKeyword(p.keyword); setFolder(p.folder); setFilters(formFilters(p.ebayCriteria)); setPriceReview(false); setDelivery(p.delivery); document.getElementById('monitor-setup')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>Edit</button><button disabled={busy || p.unsupportedSource || (!p.enabled && active >= 3)} className="text-button" onClick={() => act('pings/' + p.id, 'PATCH', { enabled: !p.enabled })}>{p.enabled ? 'Pause' : 'Resume'}</button><button disabled={busy} className="text-button danger" onClick={() => act('pings/' + p.id, 'DELETE')}>Remove</button></div></article>)}</div>
     </>}
     {state && tab === 'inbox' && <>
-      <div className="inbox-controls"><label>Folder<select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...new Set(pings.map(p => p.folder))].map(f => <option key={f}>{f}</option>)}</select></label><label><input type="checkbox" checked={savedOnly} onChange={e => setSavedOnly(e.target.checked)} /> Saved only</label></div>
+      <div className="inbox-controls"><label>Folder<select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...new Set(pings.map(p => p.folder))].map(f => <option key={f}>{f}</option>)}</select></label><label><input type="checkbox" checked={savedOnly} onChange={e => setSavedOnly(e.target.checked)} /> Saved only</label></div><p className="helper-text">Keep up to 100 saved discoveries per Ping. The 100 most recent unsaved discoveries are retained separately.</p>
       {!items.filter(item => (filter === 'All' || item.folder === filter) && (!savedOnly || item.saved)).length && <div className="empty-card"><h3>No discoveries here yet</h3><p>Matches appear here after a successful source check. Check failures remain visible on Home.</p></div>}
-      <div className="alert-list">{items.filter(item => (filter === 'All' || item.folder === filter) && (!savedOnly || item.saved)).map(item => <article className="alert-card" key={item.pingId + item.id}><span className="eyebrow">{item.folder} · {item.sourceId}</span><h3><a href={item.link} target="_blank" rel="noopener noreferrer">{item.title}</a></h3><p>{item.summary}</p><p className="helper-text">Matched “{item.keyword}” · discovered {new Date(item.discoveredAt).toLocaleString()}</p><div className="card-actions">{[['saved', item.saved ? 'Unsave' : 'Save'], ['useful', 'Useful'], ['not-useful', 'Not useful']].map(([value, label]) => <button key={value} className="text-button" disabled={busy} aria-pressed={value === 'saved' ? item.saved : item.feedback === value} onClick={() => act(`pings/${item.pingId}/feedback`, 'POST', { itemId: item.id, value: item.feedback === value ? 'none' : value })}>{label}</button>)}</div></article>)}</div>
+      <div className="alert-list">{items.filter(item => (filter === 'All' || item.folder === filter) && (!savedOnly || item.saved)).map(item => <article className="alert-card" key={item.pingId + item.id}><span className="eyebrow">{item.folder} · {item.sourceId}</span><h3><a href={item.link} target="_blank" rel="noopener noreferrer">{item.title}</a></h3><p>{item.summary}</p><p className="helper-text">{item.matchedKeyword ? `Matched “${item.matchedKeyword}”` : 'Earlier discovery · original criteria not recorded'} · discovered {new Date(item.discoveredAt).toLocaleString()}{item.sourceId === 'ebay' && formatMoment(item.listedAt) && <> · listed {formatMoment(item.listedAt)}</>}</p>{item.matchedEbayCriteria && <details className="discovery-criteria"><summary>Search filters at discovery</summary><p>{describeEbayCriteria(item.matchedEbayCriteria)}</p></details>}<div className="card-actions">{[['saved', item.saved ? 'Unsave' : 'Save'], ['useful', 'Useful'], ['not-useful', 'Not useful']].map(([value, label]) => <button key={value} className="text-button" disabled={busy} aria-pressed={value === 'saved' ? item.saved : item.feedback === value} onClick={() => act(`pings/${item.pingId}/feedback`, 'POST', { itemId: item.id, value: item.feedback === value ? 'none' : value })}>{label}</button>)}</div></article>)}</div>
     </>}
   </section>;
 }

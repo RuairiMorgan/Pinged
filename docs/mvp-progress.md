@@ -261,3 +261,43 @@ acceptance steps. Next gates: operator-authorized eBay production access and
 quota, actual listing/price/coverage acceptance, optional actual push display,
 then approval for production storage/auth/hosting infrastructure. No public
 deployment, paid service, or changes to the original branch or V30.
+
+### 2026-12-19 — Monitoring health, retention and discovery accuracy
+
+Starting at verified branch head `b2fedeab`, added a real in-flight check
+state tied to the current activation revision, the last successful scan and
+coverage totals, next eligible check time, explicit baseline state, and concise
+scan-limit/missing-date/price-skip warnings. Previous coverage is preserved
+when a check fails or is deferred; it is never presented as fresh. Creation
+timestamps in the future are treated as unreliable after baseline. Dashboard
+refreshes are sequenced so late responses cannot overwrite newer state;
+a successful mutation is not reclassified as failed if dashboard refresh fails.
+
+Each Ping now retains its latest 100 unsaved discoveries **plus up to 100 saved**
+discoveries. Saving beyond that cap returns a clear error rather than silently
+evicting a saved item. Batch results preserve source ordering. New discoveries
+retain their original matched keyword and eBay criteria, so later edits cannot
+mislabel old discoveries. Earlier historical records without provenance are
+explicitly marked as such.
+
+Persisted date evidence for the bounded 2,000-ID cache allows a conservative
+deduplication floor to advance when dated IDs are evicted. An evicted listing
+cannot become a new alert merely by reappearing in search results. The floor
+survives restart but resets with a new baseline. On dense searches it can omit
+delayed older results; the dashboard warns about this trade-off. Undated
+historical records or listings evicted before this change cannot be reconstructed.
+The existing 250-listing scan cap remains.
+
+**Verification:** 96 Node tests passed, production Vite build passed, and
+`git diff --check` passed. Added tests using mocked eBay results for preserved
+last-success coverage after deferral/restart, truthful in-flight status and
+stale-criteria rejection, future/undated timestamps, 2,250 dense results with
+cache eviction and restart, saved-item retention/cap, and historical discovery
+criteria. Real Chromium desktop/mobile smoke passed with both an injected rate
+limit and a later successful silent baseline with visible scan coverage.
+No real eBay credential, provider acceptance, device notification or
+production deployment is claimed. No spending or changes to V30.
+
+The recurring development task remains active until the owner says stop.
+Next: user-visible listing quality and responsive/accessibility refinements,
+test hardening, and operational gates in the private beta runbook.

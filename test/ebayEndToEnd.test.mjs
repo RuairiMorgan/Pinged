@@ -59,11 +59,14 @@ test('HTTP create, actual client filter encoding, silent baseline, restart, new 
   assert.deepEqual(record.inbox.map(i=>i.title),['Pikachu PSA 10 new']);
   assert.equal(record.inbox[0].price,'200');
   assert.equal(record.inbox[0].currency,'USD');
+  assert.equal(record.inbox[0].matchedKeyword,'Pikachu PSA 10');
+  assert.equal(record.inbox[0].matchedEbayCriteria.maxPrice,350);
   clock += INTERVAL; await service.runDue();
   assert.equal((await service.snapshot()).pings[0].inbox.length,1);
   await service.update(ping.id,{...input,ebayCriteria:{...filters,maxPrice:250}});
   record = (await service.snapshot()).pings[0];
   assert.equal(record.ebayCriteria.maxPrice,250);
+  assert.equal(record.inbox[0].matchedEbayCriteria.maxPrice,350);
   assert.equal(record.ebayBaseline,false);
   assert.equal((await service.exportData()).pings[0].ebayCriteria.maxPrice,250);
   await service.runDue();
