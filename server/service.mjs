@@ -116,6 +116,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
       if (monitoringChanged) {
         ping.activationRevision = (ping.activationRevision || 0) + 1;
         ping.checks = {};
+        ping.ebayBaseline = false;
         ping.failures = 0;
         ping.nextDueAt = ping.enabled ? now() : ping.nextDueAt;
       }
@@ -185,6 +186,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
             const ping = state.pings.find(p => p.id === reserved.id);
             if (!ping?.enabled || (ping.activationRevision || 0) !== (reserved.activationRevision || 0)) return;
             const checkedAt = new Date(now()).toISOString();
+            const baseline = sourceId === "ebay" && !ping.ebayBaseline;
             ping.checks[sourceId] = { status: result.status, checkedAt, newMatches: 0 };
             if (result.status === 'ok') {
               const seen = new Set(ping.seen);
@@ -194,10 +196,12 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
                 try { link = new URL(item.link); } catch { continue; }
                 if (!['https:', 'http:'].includes(link.protocol) || link.username || link.password || typeof item.title !== 'string') continue;
                 seen.add(item.id);
+                if (baseline) continue;
                 ping.inbox.unshift({ id: item.id, title: item.title.slice(0, 1000), link: link.href, summary: typeof item.summary === 'string' ? item.summary.slice(0, 4000) : '',
                   sourceId, discoveredAt: checkedAt, saved: false, feedback: null });
                 ping.checks[sourceId].newMatches++;
               }
+              if (sourceId === "ebay") ping.ebayBaseline = true;
               push.enqueue(state, ping, ping.checks[sourceId].newMatches);
               ping.seen = [...seen].slice(-2000);
               ping.inbox = ping.inbox.slice(0, 100);
