@@ -32,3 +32,14 @@ test('refreshes token once on unauthorized search',async()=>{
   assert.deepEqual(await client.search({query:'watch'}),{items:[],total:0});
   assert.equal(tokens,2);
 });
+
+test('encodes advanced filters',async()=>{
+ let search;
+ const client=createEbayClient({clientId:'test',clientSecret:'test',fetchImpl:async(url)=>{
+  if(String(url).includes('/oauth2/token')) return json({access_token:'mock',expires_in:7200});
+  search=new URL(url); return json({total:0});
+ }});
+ await client.search({query:'PSA 10',maxPrice:350,buyingOption:'FIXED_PRICE',conditionIds:[3000],country:'JP'});
+ assert.equal(search.searchParams.get('filter'),'price:[..350],priceCurrency:USD,buyingOptions:{FIXED_PRICE},conditionIds:{3000},itemLocationCountry:JP');
+ await assert.rejects(client.search({query:'watch',minPrice:100,maxPrice:50}),/Invalid price range/);
+});
