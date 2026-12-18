@@ -1,6 +1,7 @@
 // Operator-maintained, exact HTTPS feed allowlist. A configured feed is NOT a verified live connection.
 // Do not accept feed URLs, hosts, or redirects from browser drafts or untrusted API input.
 export const FEED_SOURCES = Object.freeze({
+  "ebay": Object.freeze({id:"ebay",name:"eBay",status:"configured-unverified"}),
   "bbc-news": Object.freeze({
     id: "bbc-news",
     name: "BBC News",
