@@ -88,3 +88,11 @@ device acceptance, production identity/storage/scheduling infrastructure, rate
 limiting across users, security and responsive/accessibility QA, and explicit
 owner approval before any public deployment or spending. See
 `docs/mvp-progress.md` for historical progress and the latest eBay checkpoint.
+
+### Optional local browser smoke test
+
+With Python Playwright and a usable Chromium installed, run
+`python scripts/browser-smoke.py` after the production build. Set
+`PINGED_CHROMIUM_EXECUTABLE` to a standalone executable if necessary.
+The test starts an isolated local service with a temporary state file, checks
+the desktop flow and a 390px-wide mobile viewport, and never connects to eBay.

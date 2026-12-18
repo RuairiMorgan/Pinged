@@ -1,0 +1,59 @@
+from playwright.sync_api import sync_playwright
+from subprocess import Popen, PIPE
+from tempfile import TemporaryDirectory
+from pathlib import Path
+import os
+# Run from a temporary, isolated store. No eBay credentials or live API calls.
+temporary = TemporaryDirectory(prefix='pinged-browser-')
+root = Path(__file__).resolve().parents[1]
+env = {**os.environ, 'PINGED_BROWSER_QA_STORE': str(Path(temporary.name) / 'state.json')}
+server = Popen(['node', '--input-type=module', '-e',
+  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; const api=createApiServer({service:createPingService({store:new FilePollStore(process.env.PINGED_BROWSER_QA_STORE),ebayOnly:true,ebayConfigured:false})}); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
+], stdout=PIPE, text=True, cwd=root, env=env)
+try:
+ port = int(server.stdout.readline().strip())
+ with sync_playwright() as p:
+  executable = os.environ.get('PINGED_CHROMIUM_EXECUTABLE')
+  options = ({'executable_path': executable, 'args': ['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--single-process','--no-zygote']} if executable else {})
+  b=p.chromium.launch(headless=True, **options)
+  page=b.new_page(viewport={'width':1280,'height':900})
+  page.set_default_timeout(8000)
+  errors=[]
+  page.on('pageerror',lambda err:errors.append(str(err)))
+  page.goto(f'http://127.0.0.1:{port}/')
+  page.get_by_text('eBay API credentials are not configured',exact=False).wait_for()
+  page.locator('#alert-request').fill('Find 1996 Japanese Pikachu PSA 10 under $350 Buy It Now from Japan')
+  page.get_by_role('button',name='Review alert').click()
+  page.get_by_text('1996 Japanese Pikachu PSA 10', exact=True).wait_for()
+  page.get_by_role('button',name='Set up monitoring').click()
+  assert page.get_by_label('eBay search keywords').input_value()=='1996 Japanese Pikachu PSA 10'
+  assert page.get_by_label('Maximum price (USD)').input_value()=='350'
+  assert page.get_by_label('Buying option').input_value()=='FIXED_PRICE'
+  assert page.get_by_label('Item location (country code)').input_value()=='JP'
+  page.get_by_role('button',name='Start Ping').click()
+  card=page.locator('.live-pings .alert-card').first
+  card.get_by_text('Up to 350 USD',exact=False).wait_for()
+  card.get_by_role('button',name='Edit').click()
+  assert page.get_by_label('Maximum price (USD)').input_value()=='350'
+  page.get_by_label('Maximum price (USD)').fill('250')
+  page.get_by_role('button',name='Save changes').click()
+  card.get_by_text('Up to 250 USD',exact=False).wait_for()
+  page.reload()
+  card.get_by_text('Up to 250 USD',exact=False).wait_for()
+  card.get_by_role('button',name='Pause').click()
+  card.get_by_role('button',name='Resume').wait_for()
+  card.get_by_role('button',name='Resume').click()
+  card.get_by_role('button',name='Pause').wait_for()
+  page.set_viewport_size({'width':390,'height':844})
+  page.evaluate('window.scrollTo(0,0)')
+  page.locator('#alert-request').fill('Find Sericho meteorite under $100')
+  page.get_by_role('button',name='Review alert').click()
+  page.get_by_role('button',name='Save draft').wait_for()
+  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'mobile horizontal overflow'
+  page.get_by_role('button',name='Save draft').click()
+  page.get_by_text('Idea saved on this device.',exact=False).wait_for()
+  assert not errors, errors
+  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> pause/resume -> save draft; no page errors or horizontal overflow')
+  b.close()
+finally:
+ server.terminate();server.wait();temporary.cleanup()

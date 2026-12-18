@@ -209,3 +209,14 @@ Next: run the authorized live probe, confirm Browse filters with production
 responses and API quota, finish real browser/device acceptance, then prepare
 production hosting and account/storage/scheduler architecture. Preserve the
 original branches and current live V30 deployment.
+
+### Follow-up browser verification
+
+GitHub Actions run #4 succeeded on `9c9bb6ef`. Installed a standalone headless
+Chromium in a temporary directory (no project dependency or paid service).
+The isolated local browser smoke test passed: desktop natural-language review
+populates price/Buy It Now/item-country filters; create, edit, reload,
+pause/resume, and mobile save-draft all work. The 390px viewport had no
+horizontal overflow and the tested flow produced no page errors. The repeatable
+script is `scripts/browser-smoke.py`. This does not verify every mobile device,
+screen reader, real provider API response or push notification display.
