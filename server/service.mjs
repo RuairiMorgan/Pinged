@@ -3,6 +3,7 @@ import { FEED_SOURCES, getFeedSource } from './feedSources.mjs';
 import { checkFeed } from './monitor.mjs';
 import { createPushDelivery } from './push.mjs';
 import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
+import { EbayDeferredError } from './ebayQuota.mjs';
 
 const INTERVAL = 15 * 60_000;
 const MAX_INTERVAL = 24 * 60 * 60_000;
@@ -15,8 +16,9 @@ const find = (state, id) => {
 };
 
 // Single-owner local service. Production accounts and multi-process storage are separate release gates.
-export function createPingService({ store, checker = checkFeed, now = Date.now, pushConfig, pushOwner, pushSender, ebayOnly = false, ebayConfigured = Boolean(process.env.PINGED_EBAY_CLIENT_ID && process.env.PINGED_EBAY_CLIENT_SECRET) } = {}) {
+export function createPingService({ store, checker = checkFeed, now = Date.now, pushConfig, pushOwner, pushSender, ebayOnly = false, pollIntervalMs = INTERVAL, ebayConfigured = Boolean(process.env.PINGED_EBAY_CLIENT_ID && process.env.PINGED_EBAY_CLIENT_SECRET) } = {}) {
   if (!store?.transaction || !store?.read) throw new Error('Store required');
+  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 60_000 || pollIntervalMs > 60 * 60_000 || pollIntervalMs % 60_000) throw new Error('Invalid poll interval (1–60 minutes)');
   let running = null;
   const eligible = ping => !ebayOnly || (ping.sourceIds.length === 1 && ping.sourceIds[0] === 'ebay');
   const activeCount = pings => pings.filter(p => p.enabled && eligible(p)).length;
@@ -64,7 +66,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
   async function snapshot() {
     const state = await store.read();
     return { pings: (state.pings || []).map(ping => eligible(ping) ? ping : { ...ping, enabled: false, unsupportedSource: true }), sources: Object.values(FEED_SOURCES).filter(source => !ebayOnly || source.id === 'ebay').map(({ id, name, status }) => ({ id, name, status: id === 'ebay' && !ebayConfigured ? 'credentials-required' : status })),
-      limits: { active: 3, sourcesPerPing: ebayOnly ? 1 : 3 }, service: 'local-single-owner', notifications: push.status(state),
+      limits: { active: 3, sourcesPerPing: ebayOnly ? 1 : 3, pollIntervalMinutes: pollIntervalMs / 60_000 }, service: 'local-single-owner', notifications: push.status(state),
       learning: learningView(state) };
   }
   async function exportData() {
@@ -147,7 +149,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
       if (enabled && !ping.enabled && activeCount(state.pings) >= 3) bad('Pause another Ping before resuming this one.');
       if (ping.enabled !== enabled) {
         ping.enabled = enabled;
-        if (enabled && ping.sourceIds.includes('ebay')) { ping.ebayBaseline = false; delete ping.ebayBaselineAt; ping.nextDueAt = now(); }
+        if (enabled && ping.sourceIds.includes('ebay')) { ping.ebayBaseline = false; delete ping.ebayBaselineAt; ping.nextDueAt = now(); ping.failures = 0; }
         ping.activationRevision = (ping.activationRevision || 0) + 1;
       }
       return ping;
@@ -196,30 +198,42 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
       }
       const { pings } = await snapshot();
       const results = [];
-      for (const candidate of pings.filter(p => p.enabled && p.nextDueAt <= now())) {
+      // Oldest due work first; new Pings do not constantly jump ahead of overdue ones.
+      for (const candidate of pings.filter(p => p.enabled && p.nextDueAt <= now()).sort((a,b) => a.nextDueAt-b.nextDueAt)) {
         // Reserve durable next run before network access. Restart cannot immediately refetch.
         const reserved = await store.transaction(state => {
           const ping = state.pings.find(p => p.id === candidate.id);
           if (!ping?.enabled || !eligible(ping) || ping.nextDueAt > now()) return null;
           const startedAt = now();
-          ping.nextDueAt = startedAt + INTERVAL;
+          ping.nextDueAt = startedAt + pollIntervalMs;
           return { ...structuredClone(ping), checkStartedAt: new Date(startedAt).toISOString() };
         });
         if (!reserved) continue;
         for (const sourceId of reserved.sourceIds) {
           // Recheck pause/delete between sources, and discard results if paused in flight.
-          if (!(await snapshot()).pings.some(p => p.id === reserved.id && p.enabled)) break;
+          const live = (await store.read()).pings?.find(p => p.id === reserved.id);
+          if (!live?.enabled || !eligible(live) || (live.activationRevision || 0) !== (reserved.activationRevision || 0)) break;
           let result;
           try {
-            result = await checker(sourceId, reserved.keyword, { seen: new Set(reserved.seen), ...(sourceId === 'ebay' ? { ebayCriteria: reserved.ebayCriteria || normalizeEbayCriteria(), baselineAt: reserved.ebayBaselineAt } : {}) });
+            result = await checker(sourceId, reserved.keyword, { seen: new Set(reserved.seen), ...(sourceId === 'ebay' ? { ebayCriteria: reserved.ebayCriteria || normalizeEbayCriteria(), baselineAt: reserved.ebayBaseline ? reserved.ebayBaselineAt : undefined } : {}) });
             if (result?.status !== 'ok' || !Array.isArray(result.matches)) throw new Error('Invalid check response');
-          } catch { result = { status: 'error', matches: [] }; }
+          } catch (error) {
+            result = sourceId === 'ebay' && error instanceof EbayDeferredError
+              ? { status: 'deferred', matches: [], reason: error.reason, retryAt: error.retryAt }
+              : { status: 'error', matches: [] };
+          }
           await store.transaction(state => {
             const ping = state.pings.find(p => p.id === reserved.id);
             if (!ping?.enabled || (ping.activationRevision || 0) !== (reserved.activationRevision || 0)) return;
             const checkedAt = new Date(now()).toISOString();
-            const baseline = sourceId === "ebay" && !ping.ebayBaseline;
-            ping.checks[sourceId] = { status: result.status, checkedAt, newMatches: 0, ...(result.truncated ? { truncated: true } : {}) };
+            const baseline = sourceId === 'ebay' && (!ping.ebayBaseline || !Number.isFinite(Date.parse(ping.ebayBaselineAt)));
+            const lastSuccessfulAt = result.status === 'ok' ? checkedAt : (ping.checks[sourceId]?.lastSuccessfulAt ?? (ping.checks[sourceId]?.status === 'ok' ? ping.checks[sourceId].checkedAt : null));
+            ping.checks[sourceId] = {
+              status: result.status, checkedAt, lastSuccessfulAt, newMatches: 0,
+              ...(result.status === 'deferred' ? { reason: result.reason, retryAt: new Date(result.retryAt).toISOString() } : {}),
+              ...(result.truncated ? { truncated: true } : {}),
+              ...(Number.isInteger(result.undatedSkipped) && result.undatedSkipped > 0 ? { undatedSkipped: result.undatedSkipped } : {})
+            };
             if (result.status === 'ok') {
               const seen = new Set(ping.seen);
               for (const item of result.matches.slice(0, 250)) {
@@ -246,10 +260,15 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
         await store.transaction(state => {
           const ping = state.pings.find(p => p.id === reserved.id);
           if (!ping?.enabled || (ping.activationRevision || 0) !== (reserved.activationRevision || 0)) return;
-          const failed = reserved.sourceIds.some(id => ping.checks[id]?.status !== 'ok');
-          ping.failures = failed ? Math.min(ping.failures + 1, 8) : 0;
-          ping.nextDueAt = now() + Math.min(INTERVAL * 2 ** ping.failures, MAX_INTERVAL);
-          results.push({ id: ping.id, status: failed ? 'error' : 'ok' });
+          const checks = reserved.sourceIds.map(id => ping.checks[id]);
+          const failed = checks.some(check => !check || check.status === 'error');
+          const deferred = checks.filter(check => check?.status === 'deferred');
+          // Deferrals are not failed scans, nor successes. Keep the previous
+          // failure streak, including the baseline, inbox and dedup state.
+          ping.failures = failed ? Math.min(ping.failures + 1, 8) : deferred.length ? ping.failures : 0;
+          const ordinaryDue = now() + Math.min(pollIntervalMs * 2 ** ping.failures, MAX_INTERVAL);
+          ping.nextDueAt = Math.max(ordinaryDue, ...deferred.map(check => Date.parse(check.retryAt)));
+          results.push({ id: ping.id, status: failed ? 'error' : deferred.length ? 'deferred' : 'ok' });
         });
       }
       await push.drain();

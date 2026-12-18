@@ -13,7 +13,7 @@ export async function checkEbay(keyword, { seen = new Set(), client, now = () =>
   client ??= defaultClient ??= createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET });
   const batch = new Set();
   const matches = [];
-  let total = null, truncated = false, scanned = 0;
+  let total = null, truncated = false, scanned = 0, undatedSkipped = 0;
   const cutoff = Date.parse(baselineAt);
   // A whole bounded scan must succeed before the service commits the baseline.
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -37,7 +37,12 @@ export async function checkEbay(keyword, { seen = new Set(), client, now = () =>
       // Timestamped listings that predate activation cannot become "new" simply
       // because they move into the first result pages after the baseline.
       const listedAt = Date.parse(item.listedAt);
-      if (Number.isFinite(cutoff) && Number.isFinite(listedAt) && listedAt <= cutoff) continue;
+      if (Number.isFinite(cutoff)) {
+        // Without a creation timestamp there is no evidence an unseen listing is
+        // new rather than an older listing moved into the bounded scan.
+        if (!Number.isFinite(listedAt)) { undatedSkipped++; continue; }
+        if (listedAt <= cutoff) continue;
+      }
       // Defense in depth: don't deliver a price outside the confirmed range.
       if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
         const price = Number(item.price);
@@ -48,8 +53,9 @@ export async function checkEbay(keyword, { seen = new Set(), client, now = () =>
       matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: item.price == null ? '' : String(item.price) + ' ' + (item.currency ?? ''), published: item.listedAt, price: item.price, currency: item.currency });
     }
     const hasMore = total !== null ? offset + PAGE_SIZE < total : items.length === PAGE_SIZE;
-    if (!hasMore || !items.length) break;
+    if ((hasMore && items.length < PAGE_SIZE) || (!items.length && total !== null && total > offset)) throw new Error('Incomplete eBay page');
+    if (!hasMore) break;
     if (page === MAX_PAGES - 1) truncated = true;
   }
-  return { sourceId: 'ebay', checkedAt: now().toISOString(), status: 'ok', totalEntries: total ?? scanned, matches, truncated };
+  return { sourceId: 'ebay', checkedAt: now().toISOString(), status: 'ok', totalEntries: total ?? scanned, matches, truncated, undatedSkipped };
 }

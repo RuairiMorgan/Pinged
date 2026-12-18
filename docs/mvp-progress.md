@@ -220,3 +220,44 @@ pause/resume, and mobile save-draft all work. The 390px viewport had no
 horizontal overflow and the tested flow produced no page errors. The repeatable
 script is `scripts/browser-smoke.py`. This does not verify every mobile device,
 screen reader, real provider API response or push notification display.
+
+### 2026-12-19 — Polling resilience and private-beta acceptance sprint
+
+Verified the full 48-file working snapshot against branch head `2b9e31db`,
+then implemented shared operator-configured request budgets (default local
+caps of 1,000/24h and 30/min, not provider quotas). OAuth, Browse and retry
+requests are counted before network access in a durable, process-shared ledger.
+Provider 429/503 responses set a shared persisted cooldown respecting valid
+Retry-After values; blocked checks are marked deferred, not successful or
+empty, and do not mutate baselines or discoveries. Previously successful check
+timestamps remain available after failures. Local single-writer storage remains
+a limitation; distributed quota coordination is a production gate.
+
+The account scheduler now coalesces overlapping ticks and rotates the leading
+account on real work; Pings are checked oldest-due-first. The default 15-minute
+cadence is unchanged, but the operator can explicitly configure 1–60 minutes
+subject to the confirmed provider quota and local budget. No polling schedule
+was accelerated against live eBay and no API calls were made with real keys.
+
+Incomplete or malformed pages fail the whole scan. Listings without verified
+creation timestamps are skipped after the initial baseline to avoid falsely
+alerting on old inventory; the dashboard reports those omissions and scan
+limits. Partial throttled scans never establish a baseline. Restart, filter
+changes, account isolation and backlog preservation are covered. The existing
+2,000-ID retention and 250-listing scan cap remain limits.
+
+**Verification:** all **91 Node tests** passed, production Vite build passed,
+and `git diff --check` passed. Real headless Chromium desktop/mobile smoke test
+passed with a simulated rate-limit status, edited/reloaded filters, pause/resume,
+and a saved idea; no page errors or mobile horizontal overflow. New real HTTP
+account → mocked eBay Browse → silent baseline → subsequent listing → durable
+outbox → actual encrypted VAPID request with injected provider transport test
+proves deduplication and push retry independent of eBay fetches. This is not
+an actual provider or device delivery. The credential-free probe safely
+reported missing keys and made no provider request.
+
+See `docs/ebay-private-beta.md` for explicit live verification and launch
+acceptance steps. Next gates: operator-authorized eBay production access and
+quota, actual listing/price/coverage acceptance, optional actual push display,
+then approval for production storage/auth/hosting infrastructure. No public
+deployment, paid service, or changes to the original branch or V30.

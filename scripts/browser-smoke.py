@@ -2,13 +2,13 @@ from playwright.sync_api import sync_playwright
 from subprocess import Popen, PIPE
 from tempfile import TemporaryDirectory
 from pathlib import Path
-import os
+import os, json, time
 # Run from a temporary, isolated store. No eBay credentials or live API calls.
 temporary = TemporaryDirectory(prefix='pinged-browser-')
 root = Path(__file__).resolve().parents[1]
 env = {**os.environ, 'PINGED_BROWSER_QA_STORE': str(Path(temporary.name) / 'state.json')}
 server = Popen(['node', '--input-type=module', '-e',
-  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; const api=createApiServer({service:createPingService({store:new FilePollStore(process.env.PINGED_BROWSER_QA_STORE),ebayOnly:true,ebayConfigured:false})}); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
+  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; import {EbayDeferredError} from './server/ebayQuota.mjs'; const service=createPingService({store:new FilePollStore(process.env.PINGED_BROWSER_QA_STORE),ebayOnly:true,ebayConfigured:false,checker:async()=>{throw new EbayDeferredError('provider-rate-limit',Date.now()+3600000);}}); const api=createApiServer({service}); setInterval(()=>void service.runDue().catch(()=>{}),100).unref(); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
 ], stdout=PIPE, text=True, cwd=root, env=env)
 try:
  port = int(server.stdout.readline().strip())
@@ -33,6 +33,16 @@ try:
   page.get_by_role('button',name='Start Ping').click()
   card=page.locator('.live-pings .alert-card').first
   card.get_by_text('Up to 350 USD',exact=False).wait_for()
+  # The fixture never calls eBay; it emits a controlled simulated 429.
+  for _ in range(80):
+   state = json.loads(Path(env['PINGED_BROWSER_QA_STORE']).read_text())
+   if state['pings'][0].get('checks', {}).get('ebay', {}).get('status') == 'deferred':
+    break
+   time.sleep(0.05)
+  else:
+   raise AssertionError('mock provider deferral was not persisted')
+  page.reload()
+  card.get_by_text('eBay rate limited · next check',exact=False).wait_for()
   card.get_by_role('button',name='Edit').click()
   assert page.get_by_label('Maximum price (USD)').input_value()=='350'
   page.get_by_label('Maximum price (USD)').fill('250')
@@ -53,7 +63,7 @@ try:
   page.get_by_role('button',name='Save draft').click()
   page.get_by_text('Idea saved on this device.',exact=False).wait_for()
   assert not errors, errors
-  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> pause/resume -> save draft; no page errors or horizontal overflow')
+  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> simulated rate-limit status -> pause/resume -> save draft; no page errors or horizontal overflow')
   b.close()
 finally:
  server.terminate();server.wait();temporary.cleanup()

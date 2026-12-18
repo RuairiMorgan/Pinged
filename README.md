@@ -24,7 +24,7 @@ Pinged can save and edit Pings but source checks cannot succeed; the dashboard
 discloses this state. Configuration alone is not proof of access.
 
 For an operator-authorized, read-only live probe, after configuring the
-credentials run:
+credentials **stop the local server first**, then run:
 
 ```sh
 npm run verify:ebay -- "Pikachu PSA 10"
@@ -33,7 +33,8 @@ npm run verify:ebay -- "Pikachu PSA 10"
 This requests an OAuth token and one search page, reports only the count/status,
 and fails on errors. It does not create a Ping, send a notification, or buy
 anything. Use only within the application's approved API access and quota.
-The probe has not yet been run against real eBay credentials.
+The probe shares the durable budget with the server, so the two must not be
+run at the same time. The probe has not yet been run against real eBay credentials.
 
 ## Monitoring and scope
 
@@ -50,10 +51,21 @@ The probe has not yet been run against real eBay credentials.
   existing listings. Later scans use listing IDs and available creation
   timestamps to suppress repeats and older results. Old history is retained.
 - The scheduler ticks every 30 seconds; each Ping is eligible at most every 15
-  minutes, with durable scheduling and exponential failure backoff. Scans are
-  limited to five pages (250 items); broad searches can miss results, and a
-  missing creation timestamp can prevent precise classification as newly listed.
-  The UI reports when the scan limit is reached. Narrow keywords improve coverage.
+  minutes by default, with durable scheduling and exponential failure backoff.
+  Operators can set `PINGED_EBAY_POLL_MINUTES` from 1 to 60 after confirming
+  the app's quota and workload; a faster interval does not bypass the budget. Scans are
+  limited to five pages (250 items); broad searches can miss results. Listings
+  without a valid creation timestamp are skipped after baselining rather than
+  incorrectly claimed as new. The UI reports both the scan cap and skipped
+  undated results. Narrow keywords improve coverage.
+- All production client requests (including OAuth and retry attempts) consume a
+  shared rolling budget persisted in `data/ebay-quota.json`. By default this
+  local operator cap is 1,000 requests per 24 hours and 30 per minute, **not
+  a statement of eBay's actual quota**. Set `PINGED_EBAY_DAILY_BUDGET` and
+  `PINGED_EBAY_MINUTE_BUDGET` only after checking the authorized app's limits.
+  HTTP 429/503 applies a shared, durable cooldown honoring valid Retry-After;
+  otherwise a five-minute fallback is used. No partial scan is committed.
+  Check deferrals and the next eligible check are displayed in the dashboard.
 - Prices are listing prices, not landed totals; shipping, taxes, currency
   conversion, item authenticity and final availability are not verified.
 - Three active free Pings, saved ideas, pause/resume, editing, folders, feedback
@@ -84,8 +96,8 @@ restart deduplication, account isolation, and injected push tests.
 real eBay search, real device push or a hosted service.
 
 Remaining gates: authorized live eBay access and quota review, real browser and
-device acceptance, production identity/storage/scheduling infrastructure, rate
-limiting across users, security and responsive/accessibility QA, and explicit
+device acceptance, production identity/storage/scheduling infrastructure, distributed
+quota coordination if using multiple workers, security and responsive/accessibility QA, and explicit
 owner approval before any public deployment or spending. See
 `docs/mvp-progress.md` for historical progress and the latest eBay checkpoint.
 
@@ -95,4 +107,7 @@ With Python Playwright and a usable Chromium installed, run
 `python scripts/browser-smoke.py` after the production build. Set
 `PINGED_CHROMIUM_EXECUTABLE` to a standalone executable if necessary.
 The test starts an isolated local service with a temporary state file, checks
-the desktop flow and a 390px-wide mobile viewport, and never connects to eBay.
+the desktop flow, a simulated provider deferral message and a 390px-wide mobile
+viewport, and never connects to eBay.
+
+For exact live acceptance steps, see [Private beta runbook](docs/ebay-private-beta.md).

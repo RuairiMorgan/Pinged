@@ -6,6 +6,9 @@ import { FilePollStore } from './polling.mjs';
 import { createPingService } from './service.mjs';
 import { createAccounts, readSessionCookie, sessionCookie } from './accounts.mjs';
 import { pushSessionKey } from './push.mjs';
+import { createEbayQuota } from './ebayQuota.mjs';
+import { createEbayClient } from './ebayClient.mjs';
+import { checkFeed } from './monitor.mjs';
 
 const json = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value)); };
 async function body(req) {
@@ -77,8 +80,20 @@ export function createApiServer({ service, accounts, dist = resolve('dist'), all
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const pushConfig = process.env.PINGED_VAPID_PUBLIC_KEY && process.env.PINGED_VAPID_PRIVATE_KEY && process.env.PINGED_VAPID_SUBJECT ? { publicKey: process.env.PINGED_VAPID_PUBLIC_KEY, privateKey: process.env.PINGED_VAPID_PRIVATE_KEY, subject: process.env.PINGED_VAPID_SUBJECT } : undefined;
-  const accounts = process.env.PINGED_ACCOUNTS === '1' ? createAccounts({ directory: resolve('data'), pushConfig, ebayOnly: true }) : null;
-  const service = accounts || createPingService({ store: new FilePollStore(resolve('data/pinged.json')), ebayOnly: true });
+  // These limits are operator safety budgets, not the provider's quota. One
+  // process and one persisted ledger cover all local account workspaces.
+  const quota = createEbayQuota({
+    store: new FilePollStore(resolve('data/ebay-quota.json')),
+    dailyLimit: Number(process.env.PINGED_EBAY_DAILY_BUDGET ?? 1000),
+    minuteLimit: Number(process.env.PINGED_EBAY_MINUTE_BUDGET ?? 30)
+  });
+  const ebayClient = createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET, quota });
+  const checker = (sourceId, keyword, options) => checkFeed(sourceId, keyword, { ...options, ebayClient });
+  const pollMinutes = Number(process.env.PINGED_EBAY_POLL_MINUTES ?? 15);
+  if (!Number.isInteger(pollMinutes) || pollMinutes < 1 || pollMinutes > 60) throw new Error('Invalid PINGED_EBAY_POLL_MINUTES (1–60)');
+  const pollIntervalMs = pollMinutes * 60_000;
+  const accounts = process.env.PINGED_ACCOUNTS === '1' ? createAccounts({ directory: resolve('data'), pushConfig, ebayOnly: true, checker, pollIntervalMs }) : null;
+  const service = accounts || createPingService({ store: new FilePollStore(resolve('data/pinged.json')), ebayOnly: true, checker, pollIntervalMs });
   const server = createApiServer(accounts ? { accounts } : { service });
   server.listen(8787, '127.0.0.1', () => {
     console.log('Pinged local preview: http://127.0.0.1:8787');

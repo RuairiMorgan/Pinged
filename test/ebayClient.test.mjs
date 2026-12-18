@@ -43,3 +43,10 @@ test('encodes advanced filters',async()=>{
  assert.equal(search.searchParams.get('filter'),'price:[..350],priceCurrency:USD,buyingOptions:{FIXED_PRICE},conditionIds:{3000},itemLocationCountry:JP');
  await assert.rejects(client.search({query:'watch',minPrice:100,maxPrice:50}),/Invalid price range/);
 });
+
+test('rejects successful HTTP responses with invalid listing data instead of accepting an empty scan', async () => {
+  for (const data of [{}, {total:1}, {total:1,itemSummaries:[null]}, {total:0,errors:[{}]}, {total:-1,itemSummaries:[]}]) {
+    const client=createEbayClient({clientId:'id',clientSecret:'secret',fetchImpl:async url=>String(url).includes('/oauth2/token')?json({access_token:'mock',expires_in:7200}):json(data)});
+    await assert.rejects(client.search({query:'watch'}),/Invalid eBay search response|Incomplete eBay result/);
+  }
+});

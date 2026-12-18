@@ -1,0 +1,77 @@
+# Private beta acceptance — eBay-only
+
+The current V1 is intentionally loopback-only. Do not expose it to a public
+network. A working local beta is a smaller milestone than production hosting.
+All credential and provider/device steps below require owner authorization.
+
+## Gate 1 — Local engineering
+
+- [ ] Pull the latest `ebay-only-v1` revision; record the commit.
+- [ ] `npm ci && npm test && npm run build` succeed.
+- [ ] Run `python scripts/browser-smoke.py` with Python Playwright and Chromium.
+- [ ] Keep original branches and the deployed V30 site unchanged.
+
+## Gate 2 — Real eBay access (not yet verified)
+
+- [ ] Owner obtains an authorized **production** eBay developer application/keyset
+  with approved Browse API access. Verify its permitted quotas, terms and region.
+- [ ] Operator sets `PINGED_EBAY_CLIENT_ID` and `PINGED_EBAY_CLIENT_SECRET` using
+  the local environment or secret manager; never paste either into the UI,
+  conversation, a commit or a screenshot.
+- [ ] Configure `PINGED_EBAY_DAILY_BUDGET` and `PINGED_EBAY_MINUTE_BUDGET` at or
+  below the approved limits, retaining safety margin for other app usage.
+  Defaults are local caps of 1,000/24h and 30/min, not provider quota assertions.
+  Keep the default 15-minute polling cadence until measured demand permits a
+  faster operator setting (`PINGED_EBAY_POLL_MINUTES`, 1–60).
+- [ ] With the app stopped, run `npm run verify:ebay -- "Pikachu PSA 10"`.
+  It should report an authenticated single-page result, not necessarily a
+  nonzero count. Record status/count only; no private credentials or tokens.
+- [ ] If 401/403, resolve key or access permissions; if deferred, wait until
+  the recorded retry time. Do not bypass quotas or resort to scraping.
+
+## Gate 3 — Live silent inbox on owner's computer
+
+- [ ] `PINGED_ACCOUNTS=1 npm start`; open http://127.0.0.1:8787.
+- [ ] Create a local test account and review three distinct searches, e.g.
+  “1996 Pikachu PSA 10 under $350 Buy It Now from Japan”, “Sericho meteorite
+  under $100”, and “Seiko automatic watch under $150”. Confirm query, currency,
+  item location, price and condition controls before activating.
+- [ ] Verify each actual first check silently baselines. Existing results must
+  not flood the inbox. A check failure or deferred check is **not** success.
+- [ ] Wait for a later newly listed match (timing depends on real listings).
+  Inspect the actual listing, price, currency and buying option on eBay.
+  Grade, language, year and authenticity remain user-verified.
+- [ ] Confirm duplicate discovery suppression, price filters, edit/pause/resume,
+  restart persistence, check status, and scan-limit / missing-date disclosures.
+- [ ] Compare coverage and latency with a manually reviewed eBay search. A
+  broad search can exceed 250 scanned items or contain undated listings;
+  narrow the search rather than claim full coverage.
+
+## Gate 4 — Real private push (optional but not verified)
+
+- [ ] Generate/store an authorized persistent VAPID keypair outside Git.
+  Configure `PINGED_VAPID_PUBLIC_KEY`, `PINGED_VAPID_PRIVATE_KEY` and
+  `PINGED_VAPID_SUBJECT` in the local server environment.
+- [ ] Connect a real browser via the dashboard; explicitly choose push for one
+  suitable Ping. Confirm permission is granted and no sensitive item title
+  appears on the lock screen.
+- [ ] Wait for a real newly discovered listing. Record provider acceptance
+  separately from actual device display. Test notification opens correct inbox.
+- [ ] Confirm silent delivery still works, and disconnect/disable cancels
+  queued jobs. Never fabricate a listing as proof of a live push.
+
+## Gate 5 — Hosted private beta (separate approval)
+
+- [ ] Agree with the owner on the budget, provider, region, private users
+  and access controls before provisioning anything.
+- [ ] Replace single-process JSON with production persistence, transactional
+  shared quota and job coordination; provide backups/restoration verification.
+- [ ] Review authentication, secure cookies/HTTPS, access control, secrets
+  management, rate limiting, privacy, deletion, and deployment rollback.
+- [ ] Verify live API, actual push and responsive/accessibility acceptance on
+  that target. Never expose the local preview directly.
+- [ ] Authorized operator approves private deployment; no public launch or
+  paid upgrades without separate approval.
+
+If any live gate is unavailable, continue local engineering with mocked
+provider fixtures and record the gate as unverified.

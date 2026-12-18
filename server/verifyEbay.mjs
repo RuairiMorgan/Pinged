@@ -1,5 +1,8 @@
 // Explicit operator-run, read-only production API smoke test.
 import { createEbayClient } from './ebayClient.mjs';
+import { createEbayQuota, EbayDeferredError } from './ebayQuota.mjs';
+import { FilePollStore } from './polling.mjs';
+import { resolve } from 'node:path';
 import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
 const { PINGED_EBAY_CLIENT_ID: clientId, PINGED_EBAY_CLIENT_SECRET: clientSecret } = process.env;
 if (!clientId || !clientSecret) {
@@ -8,13 +11,19 @@ if (!clientId || !clientSecret) {
 } else {
   try {
     const query = process.argv.slice(2).join(' ').trim() || 'Pikachu PSA 10';
-    const client = createEbayClient({ clientId, clientSecret });
+    // The service must be stopped before running this separate single-writer probe.
+    const quota = createEbayQuota({ store: new FilePollStore(resolve('data/ebay-quota.json')),
+      dailyLimit: Number(process.env.PINGED_EBAY_DAILY_BUDGET ?? 1000),
+      minuteLimit: Number(process.env.PINGED_EBAY_MINUTE_BUDGET ?? 30) });
+    const client = createEbayClient({ clientId, clientSecret, quota });
     const result = await client.search({ query, ...normalizeEbayCriteria(), limit: 10 });
     console.log(JSON.stringify({ status: 'ok', returned: result.items.length, total: result.total, marketplace: 'EBAY_US', notificationSent: false }));
   } catch (error) {
     // No provider response bodies, URLs, tokens or credentials in logs.
     const status = String(error.message).match(/^eBay (?:OAuth|Browse) HTTP \d{3}$/)?.[0];
-    console.error(status || 'eBay verification failed. Check credentials and connectivity.');
+    console.error(error instanceof EbayDeferredError
+      ? `eBay verification deferred: ${error.reason}; retry after ${new Date(error.retryAt).toISOString()}`
+      : status || 'eBay verification failed. Check credentials and connectivity.');
     process.exitCode = 1;
   }
 }

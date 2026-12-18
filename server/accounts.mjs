@@ -12,10 +12,10 @@ const SESSION_AGE = 7 * 24 * 60 * 60_000;
 export const SESSION_COOKIE = 'pinged_session';
 
 // Opt-in local accounts. One process owns all stores; not a hosted identity provider.
-export function createAccounts({ directory, store = new FilePollStore(resolve(directory, 'accounts.json')), now = Date.now, checker, pushConfig, pushSender, ebayOnly = false, ebayConfigured } = {}) {
+export function createAccounts({ directory, store = new FilePollStore(resolve(directory, 'accounts.json')), now = Date.now, checker, pushConfig, pushSender, ebayOnly = false, ebayConfigured, pollIntervalMs } = {}) {
   const services = new Map(), attempts = new Map();
   const deliverPush = pushConfig ? pushSender || createPushSender(pushConfig) : undefined;
-  let hashing = 0;
+  let hashing = 0, running = null, nextAccount = 0;
   async function passwordKey(password, salt) {
     if (hashing >= 4) reject('Sign-in is busy. Try again shortly.', 429);
     hashing++;
@@ -78,20 +78,30 @@ export function createAccounts({ directory, store = new FilePollStore(resolve(di
   function serviceFor(user) {
     // Never construct a path from a client-supplied account identifier.
     if (!user || !/^[0-9a-f-]{36}$/.test(user.id)) throw new Error('Invalid account');
-    if (!services.has(user.id)) services.set(user.id, createPingService({ store: new FilePollStore(resolve(directory, 'users', user.id + '.json')), now, checker, pushConfig, pushSender: deliverPush, pushOwner: user.id, ebayOnly, ebayConfigured }));
+    if (!services.has(user.id)) services.set(user.id, createPingService({ store: new FilePollStore(resolve(directory, 'users', user.id + '.json')), now, checker, pushConfig, pushSender: deliverPush, pushOwner: user.id, ebayOnly, ebayConfigured, pollIntervalMs }));
     return services.get(user.id);
   }
-  async function runDue() {
-    const results = [];
-    for (const user of (await store.read()).users || []) {
-      try {
-        const service = serviceFor(user);
-        await service.push.retainSessions(new Set(user.sessions.filter(session => session.expiresAt > now()).map(session => session.hash)));
-        results.push({ userId: user.id, results: await service.runDue() });
+  function runDue() {
+    if (running) return running;
+    running = (async () => {
+      const results = [];
+      const users = (await store.read()).users || [];
+      if (!users.length) return results;
+      // Rotate the leading account each completed tick to reduce starvation
+      // when the shared eBay request budget is temporarily exhausted.
+      const start = nextAccount % users.length;
+      for (const user of [...users.slice(start), ...users.slice(0, start)]) {
+        try {
+          const service = serviceFor(user);
+          await service.push.retainSessions(new Set(user.sessions.filter(session => session.expiresAt > now()).map(session => session.hash)));
+          results.push({ userId: user.id, results: await service.runDue() });
+        }
+        catch { results.push({ userId: user.id, error: 'Account check failed' }); }
       }
-      catch { results.push({ userId: user.id, error: 'Account check failed' }); }
-    }
-    return results;
+      if (results.some(result => result.results?.length)) nextAccount = (start + 1) % users.length;
+      return results;
+    })().finally(() => { running = null; });
+    return running;
   }
   return Object.freeze({ register, login, authenticate, logout, serviceFor, runDue });
 }

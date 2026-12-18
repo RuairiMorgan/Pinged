@@ -29,7 +29,12 @@ test('scans bounded pages and exposes incomplete coverage',async()=>{
 test('failure on a later page fails entire check instead of accepting a partial baseline',async()=>{
  const client={search:async({offset})=>{
    if(offset) throw new Error('eBay Browse HTTP 429');
-   return {total:51,items:[{id:'1',title:'Card',url:'https://www.ebay.com/itm/1'}]};
+   return {total:51,items:Array.from({length:50},(_,i)=>({id:String(i),title:'Card',url:'https://www.ebay.com/itm/'+i}))};
  }};
  await assert.rejects(checkEbay('card',{client}),/429/);
+});
+
+test('an unexpectedly empty advertised page cannot silently commit a baseline',async()=>{
+ const client={search:async()=>({total:1,items:[]})};
+ await assert.rejects(checkEbay('watch',{client}),/Incomplete eBay page/);
 });

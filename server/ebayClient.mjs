@@ -1,18 +1,28 @@
 // Server-side eBay Browse API adapter. No credentials or tokens reach the browser.
-export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now = Date.now} = {}) {
+export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now = Date.now, quota} = {}) {
   let token, expires = 0, pending;
+  async function request(url, options) {
+    await quota?.reserve();
+    const response = await fetchImpl(url, { ...options, signal: AbortSignal.timeout(10000) });
+    if (quota && (response.status === 429 || response.status === 503)) {
+      const retryAfter = response.headers.get('Retry-After');
+      await response.body?.cancel().catch(() => {});
+      throw await quota.defer({ status: response.status, retryAfter });
+    }
+    return response;
+  }
   async function accessToken() {
     if (token && now() < expires) return token;
     if (!clientId || !clientSecret) throw new Error('eBay credentials not configured');
     if (!pending) pending = (async () => {
-      const response = await fetchImpl('https://api.ebay.com/identity/v1/oauth2/token', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      const response = await request('https://api.ebay.com/identity/v1/oauth2/token', {
+        method: 'POST', redirect: 'error',
         headers: {Authorization: 'Basic ' + Buffer.from(clientId + ':' + clientSecret).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded'},
         body: new URLSearchParams({grant_type:'client_credentials',scope:'https://api.ebay.com/oauth/api_scope'})
       });
-      if (!response.ok) throw new Error('eBay OAuth HTTP ' + response.status);
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error('eBay OAuth HTTP ' + response.status); }
       const data = await response.json();
-      if (typeof data.access_token !== 'string' || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new Error('Invalid eBay token response');
+      if (typeof data.access_token !== 'string' || !data.access_token.trim() || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new Error('Invalid eBay token response');
       token = data.access_token; expires = now() + Math.max(0,data.expires_in - 60)*1000;
       return token;
     })().finally(() => {pending = undefined;});
@@ -44,12 +54,23 @@ export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now
       filters.push('itemLocationCountry:'+country);
     }
     if(filters.length) url.searchParams.set('filter',filters.join(','));
-    const request = async () => fetchImpl(url, {redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+await accessToken(),'X-EBAY-C-MARKETPLACE-ID':marketplace}});
-    let response = await request();
-    if (response.status===401) {token=undefined; expires=0; response=await request();}
-    if (!response.ok) throw new Error('eBay Browse HTTP '+response.status);
+    const searchWith = bearer => request(url, {redirect:'error',headers:{Authorization:'Bearer '+bearer,'X-EBAY-C-MARKETPLACE-ID':marketplace}});
+    const usedToken = await accessToken();
+    let response = await searchWith(usedToken);
+    if (response.status===401) {
+      await response.body?.cancel().catch(() => {});
+      // Concurrent requests rejected with the same old token share a refresh.
+      if (token === usedToken) { token=undefined; expires=0; }
+      response=await searchWith(await accessToken());
+    }
+    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error('eBay Browse HTTP '+response.status); }
     const data = await response.json();
-    if (data.itemSummaries !== undefined && !Array.isArray(data.itemSummaries)) throw new Error('Invalid eBay search response');
-    return {items:(data.itemSummaries ?? []).filter(x=>typeof x.itemId==='string' && typeof x.title==='string').map(x=>({id:x.itemId,title:x.title,price:x.price?.value??null,currency:x.price?.currency??null,url:x.itemWebUrl??null,image:x.image?.imageUrl??null,listedAt:x.itemCreationDate??null,marketplace})),total:Number.isFinite(data.total)?data.total:null};
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      (data.itemSummaries === undefined ? data.total !== 0 : !Array.isArray(data.itemSummaries)) ||
+      (data.total !== undefined && (!Number.isSafeInteger(data.total) || data.total < 0))) throw new Error('Invalid eBay search response');
+    if (data.itemSummaries?.length > limit) throw new Error('Invalid eBay page size');
+    if (data.itemSummaries?.some(x => !x || typeof x.itemId !== 'string' || !x.itemId.length || typeof x.title !== 'string' || !x.title.trim())) throw new Error('Incomplete eBay result');
+    if (Array.isArray(data.errors) && data.errors.length) throw new Error('Invalid eBay search response');
+    return {items:(data.itemSummaries ?? []).map(x=>({id:x.itemId,title:x.title,price:x.price?.value??null,currency:x.price?.currency??null,url:x.itemWebUrl??null,image:x.image?.imageUrl??null,listedAt:x.itemCreationDate??null,marketplace})),total:Number.isFinite(data.total)?data.total:null};
   }};
 }
