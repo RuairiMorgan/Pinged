@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { FEED_SOURCES, getFeedSource } from './feedSources.mjs';
 import { checkFeed } from './monitor.mjs';
 import { createPushDelivery } from './push.mjs';
+import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
 
 const INTERVAL = 15 * 60_000;
 const MAX_INTERVAL = 24 * 60 * 60_000;
@@ -14,9 +15,14 @@ const find = (state, id) => {
 };
 
 // Single-owner local service. Production accounts and multi-process storage are separate release gates.
-export function createPingService({ store, checker = checkFeed, now = Date.now, pushConfig, pushOwner, pushSender } = {}) {
+export function createPingService({ store, checker = checkFeed, now = Date.now, pushConfig, pushOwner, pushSender, ebayOnly = false, ebayConfigured = Boolean(process.env.PINGED_EBAY_CLIENT_ID && process.env.PINGED_EBAY_CLIENT_SECRET) } = {}) {
   if (!store?.transaction || !store?.read) throw new Error('Store required');
   let running = null;
+  const eligible = ping => !ebayOnly || (ping.sourceIds.length === 1 && ping.sourceIds[0] === 'ebay');
+  const activeCount = pings => pings.filter(p => p.enabled && eligible(p)).length;
+  const ebayCriteria = input => {
+    try { return normalizeEbayCriteria(input); } catch (error) { bad(error.message); }
+  };
   const push = createPushDelivery({ store, now, config: pushConfig, ownerId: pushOwner, sender: pushSender });
   function learningView(state) {
     const learning = state.learning || { enabled: false, profile: [] };
@@ -46,23 +52,26 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
     if (!input || typeof input.request !== 'string' || !input.request.trim() || input.request.length > 1000) bad('Describe your Ping (up to 1,000 characters).');
     if (typeof input.keyword !== 'string' || !input.keyword.trim() || input.keyword.length > 120) bad('Choose an exact keyword or phrase (up to 120 characters).');
     if (!Array.isArray(input.sourceIds) || !input.sourceIds.length || input.sourceIds.length > 3 || new Set(input.sourceIds).size !== input.sourceIds.length) bad('Choose between one and three different supported sources.');
+    if (ebayOnly && (input.sourceIds.length !== 1 || input.sourceIds[0] !== 'ebay')) bad('This version monitors eBay only.');
+    if (input.sourceIds.includes('ebay') && input.keyword.trim().length > 100) bad('eBay search keywords must be at most 100 characters.');
+    const criteria = input.sourceIds.includes('ebay') ? ebayCriteria(input.ebayCriteria) : undefined;
     input.sourceIds.forEach(id => { try { getFeedSource(id); } catch { bad('This source is not connected yet.'); } });
     if (input.delivery !== undefined && !['silent', 'push'].includes(input.delivery)) bad('Choose silent inbox or push delivery.');
     if (input.delivery === 'push' && (!pushConfig || !pushOwner)) bad('Push is not configured yet. Silent inbox delivery is available.');
     if (input.folder !== undefined && (typeof input.folder !== 'string' || input.folder.length > 60)) bad('Folder must be at most 60 characters.');
-    return { request: input.request.trim(), keyword: input.keyword.trim(), sourceIds: [...input.sourceIds], folder: input.folder?.trim() || 'Discoveries', delivery: input.delivery || 'silent' };
+    return { request: input.request.trim(), keyword: input.keyword.trim(), sourceIds: [...input.sourceIds], folder: input.folder?.trim() || 'Discoveries', delivery: input.delivery || 'silent', ...(criteria ? { ebayCriteria: criteria } : {}) };
   }
   async function snapshot() {
     const state = await store.read();
-    return { pings: state.pings || [], sources: Object.values(FEED_SOURCES).map(({ id, name, status }) => ({ id, name, status })),
-      limits: { active: 3, sourcesPerPing: 3 }, service: 'local-single-owner', notifications: push.status(state),
+    return { pings: (state.pings || []).map(ping => eligible(ping) ? ping : { ...ping, enabled: false, unsupportedSource: true }), sources: Object.values(FEED_SOURCES).filter(source => !ebayOnly || source.id === 'ebay').map(({ id, name, status }) => ({ id, name, status: id === 'ebay' && !ebayConfigured ? 'credentials-required' : status })),
+      limits: { active: 3, sourcesPerPing: ebayOnly ? 1 : 3 }, service: 'local-single-owner', notifications: push.status(state),
       learning: learningView(state) };
   }
   async function exportData() {
     const state = await store.read();
     const pings = (state.pings || []).map(ping => ({
       id: ping.id, request: ping.request, keyword: ping.keyword, sourceIds: [...ping.sourceIds], folder: ping.folder,
-      delivery: ping.delivery, enabled: ping.enabled, createdAt: ping.createdAt, updatedAt: ping.updatedAt || null,
+      delivery: ping.delivery, ...(ping.ebayCriteria ? { ebayCriteria: structuredClone(ping.ebayCriteria) } : {}), enabled: ping.enabled && eligible(ping), createdAt: ping.createdAt, updatedAt: ping.updatedAt || null,
       checks: structuredClone(ping.checks || {}), inbox: structuredClone(ping.inbox || [])
     }));
     const learning = learningView(state);
@@ -98,7 +107,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
     return store.transaction(state => {
       state.pings ||= [];
       if (normalized.delivery === 'push' && !state.pushSubscriptions?.length) bad('Enable push on a device before choosing push delivery.');
-      if (state.pings.filter(p => p.enabled).length >= 3) bad('Your three free Pings are active. Pause one first; your saved ideas can stay.');
+      if (activeCount(state.pings) >= 3) bad('Your three free Pings are active. Pause one first; your saved ideas can stay.');
       if (state.pings.length >= 100) bad('Local monitor storage is full. Remove an old monitor first.');
       const ping = { id: randomUUID(), ...normalized, enabled: true, createdAt: new Date(now()).toISOString(),
         checks: {}, nextDueAt: now(), failures: 0, inbox: [], seen: [] };
@@ -111,12 +120,19 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
     return store.transaction(state => {
       const ping = find(state, id);
       if (normalized.delivery === 'push' && !state.pushSubscriptions?.length) bad('Enable push on a device before choosing push delivery.');
-      const monitoringChanged = ping.delivery !== normalized.delivery || ping.keyword !== normalized.keyword || ping.sourceIds.length !== normalized.sourceIds.length || ping.sourceIds.some((sourceId, index) => sourceId !== normalized.sourceIds[index]);
+      const oldEligible = eligible(ping);
+      const filtersChanged = JSON.stringify(ping.ebayCriteria || (ping.sourceIds.includes('ebay') ? normalizeEbayCriteria() : null)) !== JSON.stringify(normalized.ebayCriteria || null);
+      const monitoringChanged = filtersChanged || ping.keyword !== normalized.keyword || ping.sourceIds.length !== normalized.sourceIds.length || ping.sourceIds.some((sourceId, index) => sourceId !== normalized.sourceIds[index]);
+      const deliveryChanged = ping.delivery !== normalized.delivery;
       Object.assign(ping, normalized, { updatedAt: new Date(now()).toISOString() });
+      if (!normalized.ebayCriteria) delete ping.ebayCriteria;
+      if (!oldEligible && ebayOnly) ping.enabled = false;
+      if (deliveryChanged && !monitoringChanged) ping.activationRevision = (ping.activationRevision || 0) + 1;
       if (monitoringChanged) {
         ping.activationRevision = (ping.activationRevision || 0) + 1;
         ping.checks = {};
         ping.ebayBaseline = false;
+        delete ping.ebayBaselineAt;
         ping.failures = 0;
         ping.nextDueAt = ping.enabled ? now() : ping.nextDueAt;
       }
@@ -127,9 +143,11 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
     if (typeof enabled !== 'boolean') bad('Enabled must be true or false.');
     return store.transaction(state => {
       const ping = find(state, id);
-      if (enabled && !ping.enabled && state.pings.filter(p => p.enabled).length >= 3) bad('Pause another Ping before resuming this one.');
+      if (enabled && !eligible(ping)) bad('Edit this legacy Ping to use eBay before resuming.');
+      if (enabled && !ping.enabled && activeCount(state.pings) >= 3) bad('Pause another Ping before resuming this one.');
       if (ping.enabled !== enabled) {
         ping.enabled = enabled;
+        if (enabled && ping.sourceIds.includes('ebay')) { ping.ebayBaseline = false; delete ping.ebayBaselineAt; ping.nextDueAt = now(); }
         ping.activationRevision = (ping.activationRevision || 0) + 1;
       }
       return ping;
@@ -163,15 +181,29 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
   function runDue() {
     if (running) return running;
     running = (async () => {
+      if (ebayOnly) {
+        // Keep legacy inbox history, but persistently pause unsupported monitors
+        // so their queued push jobs cannot be delivered as active eBay Pings.
+        const raw = await store.read();
+        if ((raw.pings || []).some(p => p.enabled && !eligible(p))) {
+          await store.transaction(state => {
+            for (const ping of state.pings || []) if (ping.enabled && !eligible(ping)) {
+              ping.enabled = false;
+              ping.activationRevision = (ping.activationRevision || 0) + 1;
+            }
+          });
+        }
+      }
       const { pings } = await snapshot();
       const results = [];
       for (const candidate of pings.filter(p => p.enabled && p.nextDueAt <= now())) {
         // Reserve durable next run before network access. Restart cannot immediately refetch.
         const reserved = await store.transaction(state => {
           const ping = state.pings.find(p => p.id === candidate.id);
-          if (!ping?.enabled || ping.nextDueAt > now()) return null;
-          ping.nextDueAt = now() + INTERVAL;
-          return structuredClone(ping);
+          if (!ping?.enabled || !eligible(ping) || ping.nextDueAt > now()) return null;
+          const startedAt = now();
+          ping.nextDueAt = startedAt + INTERVAL;
+          return { ...structuredClone(ping), checkStartedAt: new Date(startedAt).toISOString() };
         });
         if (!reserved) continue;
         for (const sourceId of reserved.sourceIds) {
@@ -179,7 +211,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
           if (!(await snapshot()).pings.some(p => p.id === reserved.id && p.enabled)) break;
           let result;
           try {
-            result = await checker(sourceId, reserved.keyword, { seen: new Set(reserved.seen) });
+            result = await checker(sourceId, reserved.keyword, { seen: new Set(reserved.seen), ...(sourceId === 'ebay' ? { ebayCriteria: reserved.ebayCriteria || normalizeEbayCriteria(), baselineAt: reserved.ebayBaselineAt } : {}) });
             if (result?.status !== 'ok' || !Array.isArray(result.matches)) throw new Error('Invalid check response');
           } catch { result = { status: 'error', matches: [] }; }
           await store.transaction(state => {
@@ -187,7 +219,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
             if (!ping?.enabled || (ping.activationRevision || 0) !== (reserved.activationRevision || 0)) return;
             const checkedAt = new Date(now()).toISOString();
             const baseline = sourceId === "ebay" && !ping.ebayBaseline;
-            ping.checks[sourceId] = { status: result.status, checkedAt, newMatches: 0 };
+            ping.checks[sourceId] = { status: result.status, checkedAt, newMatches: 0, ...(result.truncated ? { truncated: true } : {}) };
             if (result.status === 'ok') {
               const seen = new Set(ping.seen);
               for (const item of result.matches.slice(0, 250)) {
@@ -198,10 +230,13 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
                 seen.add(item.id);
                 if (baseline) continue;
                 ping.inbox.unshift({ id: item.id, title: item.title.slice(0, 1000), link: link.href, summary: typeof item.summary === 'string' ? item.summary.slice(0, 4000) : '',
-                  sourceId, discoveredAt: checkedAt, saved: false, feedback: null });
+                  sourceId, ...(sourceId === 'ebay' ? { listedAt: item.published ?? null, price: item.price ?? null, currency: item.currency ?? null } : {}), discoveredAt: checkedAt, saved: false, feedback: null });
                 ping.checks[sourceId].newMatches++;
               }
-              if (sourceId === "ebay") ping.ebayBaseline = true;
+              if (sourceId === 'ebay' && baseline) {
+                ping.ebayBaseline = true;
+                ping.ebayBaselineAt = reserved.checkStartedAt;
+              }
               push.enqueue(state, ping, ping.checks[sourceId].newMatches);
               ping.seen = [...seen].slice(-2000);
               ping.inbox = ping.inbox.slice(0, 100);

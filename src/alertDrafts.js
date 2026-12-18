@@ -27,6 +27,7 @@ export function normalizeAlerts(value) {
 }
 
 export function sourceReadiness(source) {
+  if (source?.mode === "ebay-api") return "Browse API · live access requires configuration";
   return source?.mode === "rss" ? "RSS candidate · not connected" : "Integration required";
 }
 
@@ -43,6 +44,9 @@ export function createDraft(plan, selectedIds, previous = null, now = new Date()
     request: plan.request,
     category: plan.category,
     criteria: plan.criteria,
+    keyword: plan.keyword,
+    ebayCriteria: plan.ebayCriteria,
+    requiresPriceReview: plan.requiresPriceReview,
     sources,
     createdAt: previous?.createdAt || now,
     updatedAt: now,

@@ -180,3 +180,32 @@ Next: prioritize real browser/live-source verification, production account infra
 **Progress rubric:** **42% estimated**. Accounts, user isolation and production data controls increase from 4/15 to 5/15 for a tested, account-isolated user-data export. This remains local JSON storage and is not credited as production account infrastructure. All other rubric credits are unchanged, including live/browser/deployment at 0/10.
 
 Next: browser QA in a runtime that can reach the preview, live supported-source verification, production account/storage/job infrastructure and real device-notification testing.
+
+## 2026-12-19 — eBay-only vertical slice
+
+Recovered and hash-verified all 44 files at parent `9691dffd` despite directory
+retrieval failures in the scheduled runs. Replaced the old RSS-oriented planner
+and activation/editing form with one eBay-specific review flow. Persisted typed
+marketplace/currency, minimum/maximum listing price, buying option, item-country
+and condition filters through the HTTP service, account mode, Browse client,
+restart and export. Legacy RSS Pings retain history but stop polling; old
+notification jobs fail their activation revision check.
+
+The monitor scans up to 250 newly listed results across five bounded pages,
+silently baselines each new or changed/resumed Ping, rejects known older
+timestamps and out-of-range prices, and fails the entire check if a page fails.
+The scan cap and missing-timestamp limitations are disclosed. Grade/year remain
+unverified query terms. No paid or public services were enabled.
+
+Verification: 81 Node tests passed, including HTTP → real adapter with mocked
+eBay network → durable state → baseline → later match → deduplication → filter
+edit. The Vite production build passed. Local Chromium UI automation was
+attempted but the browser executable was missing; browser/device QA remains
+unverified. A manual read-only operator probe (`npm run verify:ebay`) provides
+a direct next gate; live credentials are not present in this execution
+environment. Actual eBay API access and actual browser push remain unverified.
+
+Next: run the authorized live probe, confirm Browse filters with production
+responses and API quota, finish real browser/device acceptance, then prepare
+production hosting and account/storage/scheduler architecture. Preserve the
+original branches and current live V30 deployment.

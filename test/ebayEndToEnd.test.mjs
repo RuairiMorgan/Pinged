@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { FilePollStore } from '../server/polling.mjs';
+import { createEbayClient } from '../server/ebayClient.mjs';
+import { checkFeed } from '../server/monitor.mjs';
+import { createPingService } from '../server/service.mjs';
+import { createApiServer } from '../server/api.mjs';
+import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
+
+const INTERVAL = 15 * 60_000;
+const filters = { marketplace: 'EBAY_US', minPrice: 50, maxPrice: 350, country: 'JP', buyingOption: 'FIXED_PRICE', conditionIds: [3000] };
+const input = { request: 'PSA 10 under $350 from Japan', keyword: 'Pikachu PSA 10', sourceIds: ['ebay'], ebayCriteria: filters };
+const response = (value, status = 200) => new Response(JSON.stringify(value), {status});
+const item = (id, price, listedAt) => ({ itemId: id, title: 'Pikachu PSA 10 ' + id, itemWebUrl: 'https://www.ebay.com/itm/' + id, price: {value: String(price), currency: 'USD'}, itemCreationDate: listedAt });
+
+test('HTTP create, actual client filter encoding, silent baseline, restart, new listing, dedup and edit', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'pinged-ebay-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'state.json');
+  let clock = Date.parse('2026-12-18T08:00:00Z'), items = [item('old', 100, '2026-12-17T08:00:00Z')];
+  const searches = [];
+  const ebayClient = createEbayClient({clientId:'mock-id',clientSecret:'mock-secret',now:()=>clock,fetchImpl:async(url, options)=>{
+    if (String(url).includes('/oauth2/token')) return response({access_token:'mock-token',expires_in:7200});
+    searches.push({ url: new URL(url), headers: options.headers });
+    return response({ total: items.length, itemSummaries: items });
+  }});
+  const createService = () => createPingService({store:new FilePollStore(path),now:()=>clock,ebayOnly:true,ebayConfigured:true,checker:(id,key,options)=>checkFeed(id,key,{...options,ebayClient,now:()=>new Date(clock)})});
+  let service = createService();
+  const server = createApiServer({service});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const headers = {'X-Pinged-Client':'1','Content-Type':'application/json'};
+  const send = (path,method='GET',body) => fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const invalid = await send('/api/pings','POST',{...input,ebayCriteria:{minPrice:100,maxPrice:50}});
+  assert.equal(invalid.status,400);
+  const unsupported = await send('/api/pings','POST',{...input,sourceIds:['bbc-news']});
+  assert.equal(unsupported.status,400);
+  const created = await send('/api/pings','POST',input);
+  assert.equal(created.status,201);
+  const ping = await created.json();
+  assert.deepEqual(ping.ebayCriteria,normalizeEbayCriteria(filters));
+  const sources = (await (await send('/api/state')).json()).sources;
+  assert.deepEqual(sources.map(s=>s.id),['ebay']);
+  await service.runDue();
+  assert.equal((await service.snapshot()).pings[0].inbox.length,0);
+  assert.equal(searches[0].url.searchParams.get('q'),'Pikachu PSA 10');
+  assert.equal(searches[0].url.searchParams.get('filter'),'price:[50..350],priceCurrency:USD,buyingOptions:{FIXED_PRICE},conditionIds:{3000},itemLocationCountry:JP');
+  assert.equal(searches[0].headers['X-EBAY-C-MARKETPLACE-ID'],'EBAY_US');
+
+  service = createService(); // durable restart
+  clock += INTERVAL;
+  items = [item('new',200,new Date(clock-1000).toISOString()),item('too-expensive',400,new Date(clock-1000).toISOString()),item('old-but-unseen',100,'2026-12-17T00:00:00Z'),...items];
+  await service.runDue();
+  let record = (await service.snapshot()).pings[0];
+  assert.deepEqual(record.inbox.map(i=>i.title),['Pikachu PSA 10 new']);
+  assert.equal(record.inbox[0].price,'200');
+  assert.equal(record.inbox[0].currency,'USD');
+  clock += INTERVAL; await service.runDue();
+  assert.equal((await service.snapshot()).pings[0].inbox.length,1);
+  await service.update(ping.id,{...input,ebayCriteria:{...filters,maxPrice:250}});
+  record = (await service.snapshot()).pings[0];
+  assert.equal(record.ebayCriteria.maxPrice,250);
+  assert.equal(record.ebayBaseline,false);
+  assert.equal((await service.exportData()).pings[0].ebayCriteria.maxPrice,250);
+  await service.runDue();
+  assert.match(searches.at(-1).url.searchParams.get('filter'),/price:\[50\.\.250\]/);
+  assert.equal((await service.snapshot()).pings[0].inbox.length,1);
+});
+
+test('legacy RSS Pings are paused without deletion and their slots are free', async () => {
+  let state = {pings:[{id:'legacy',request:'news',keyword:'news',enabled:true,sourceIds:['bbc-news'],inbox:[],seen:[],checks:{},nextDueAt:0}]};
+  const store={read:async()=>structuredClone(state),transaction:async fn=>fn(state)};
+  const service=createPingService({store,ebayOnly:true,checker:async()=>assert.fail('Legacy source must never run')});
+  await service.runDue();
+  assert.equal(state.pings[0].enabled,false);
+  assert.equal((await service.snapshot()).pings[0].unsupportedSource,true);
+  await assert.rejects(service.setEnabled('legacy',true),/legacy Ping/);
+  for(let i=0;i<3;i++) await service.create(input);
+  await assert.rejects(service.create(input),/three free Pings/);
+  assert.equal(state.pings.length,4);
+});
+
+test('filter changes invalidate an in-flight eBay check', async () => {
+  let state={}, release, entered;
+  const started = new Promise(resolve=>{entered=resolve;});
+  const store={read:async()=>structuredClone(state),transaction:async fn=>fn(state)};
+  const service=createPingService({store,ebayOnly:true,checker:async()=>{entered();return new Promise(resolve=>{release=resolve;});}});
+  const ping=await service.create(input);
+  const running=service.runDue();
+  await started;
+  await service.update(ping.id,{...input,ebayCriteria:{...filters,maxPrice:250}});
+  release({status:'ok',matches:[{id:'old',title:'Old',link:'https://www.ebay.com/itm/old'}]});
+  await running;
+  assert.deepEqual(state.pings[0].seen,[]);
+  assert.deepEqual(state.pings[0].checks,{});
+  assert.equal(state.pings[0].ebayBaseline,false);
+});

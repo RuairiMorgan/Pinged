@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { MARKETPLACES, normalizeEbayCriteria, describeEbayCriteria } from './ebayCriteria.js';
+import { buildSearchPlan } from './searchPlanner.js';
 import { enableBrowserPush, disconnectBrowserPush, supportsPush } from './browserPush.js';
 
 async function api(path, method = 'GET', body, accountId) {
@@ -10,13 +12,37 @@ async function api(path, method = 'GET', body, accountId) {
   if (!response.ok) throw new Error(result.error || 'Could not complete this action.');
   return result;
 }
+const formFilters = (criteria = {}) => ({
+  marketplace: criteria.marketplace || 'EBAY_US',
+  minPrice: criteria.minPrice == null ? '' : String(criteria.minPrice),
+  maxPrice: criteria.maxPrice == null ? '' : String(criteria.maxPrice),
+  country: criteria.country || '',
+  buyingOption: criteria.buyingOption || '',
+  conditionIds: criteria.conditionIds?.join(', ') || ''
+});
+const toCriteria = filters => normalizeEbayCriteria({
+  marketplace: filters.marketplace,
+  ...(filters.minPrice !== '' ? { minPrice: Number(filters.minPrice) } : {}),
+  ...(filters.maxPrice !== '' ? { maxPrice: Number(filters.maxPrice) } : {}),
+  ...(filters.country.trim() ? { country: filters.country.trim().toUpperCase() } : {}),
+  ...(filters.buyingOption ? { buyingOption: filters.buyingOption } : {}),
+  ...(filters.conditionIds.trim() ? { conditionIds: filters.conditionIds.split(',').map(s => Number(s.trim())) } : {})
+});
+
 export default function LivePings({ tab, draft, accountId }) {
   const client = (path, method, body) => api(path, method, body, accountId);
   const [state, setState] = useState(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-  const [request, setRequest] = useState(''), [keyword, setKeyword] = useState(''), [folder, setFolder] = useState('Discoveries'), [source, setSource] = useState('bbc-news'), [editingId, setEditingId] = useState(null), [delivery, setDelivery] = useState('silent');
+  const [request, setRequest] = useState(''), [keyword, setKeyword] = useState(''), [folder, setFolder] = useState('Discoveries'), [editingId, setEditingId] = useState(null), [delivery, setDelivery] = useState('silent');
+  const [filters, setFilters] = useState(() => formFilters()), [priceReview, setPriceReview] = useState(false);
+  const setField = (key, value) => setFilters(old => ({ ...old, [key]: value }));
   const [filter, setFilter] = useState('All'), [savedOnly, setSavedOnly] = useState(false);
   useEffect(() => {
-    if (draft) { setRequest(draft.request); setKeyword(""); setFolder(draft.category || "Discoveries"); setEditingId(null); }
+    if (draft) {
+      const plan = draft.keyword === undefined ? buildSearchPlan(draft.request) : draft;
+      setRequest(draft.request); setKeyword(plan.keyword || '');
+      setFilters(formFilters(plan.ebayCriteria)); setPriceReview(Boolean(plan.requiresPriceReview));
+      setFolder(draft.category === 'collectibles' ? 'Collectibles' : 'Discoveries'); setDelivery('silent'); setEditingId(null);
+    }
   }, [draft]);
   useEffect(() => {
     let mounted = true;
@@ -47,19 +73,36 @@ export default function LivePings({ tab, draft, accountId }) {
       }}>Enable on this browser</button><button type="button" className="text-button" disabled={busy} onClick={async () => {
         if (await act('push/subscription', 'DELETE')) { setDelivery('silent'); try { await disconnectBrowserPush(); } catch { setError('Server notifications were disconnected. Check this browser’s notification settings too.'); } }
       }}>Disconnect this browser</button></div></div>}
-      {draft && <p className="notice">Set up “{draft.request}”. Confirm the exact phrase and a supported source below. Other suggested sources and price/grade filters are not supported by this RSS checker.</p>}
-      <form id="monitor-setup" className="monitor-form" onSubmit={async e => { e.preventDefault(); if (await act(editingId ? 'pings/' + editingId : 'pings', editingId ? 'PUT' : 'POST', { request: request || keyword, keyword, sourceIds: [source], folder, delivery })) { setRequest(''); setKeyword(''); setEditingId(null); } }}>
-        <label>What should Pinged watch?<input value={request} maxLength={1000} required onChange={e => setRequest(e.target.value)} placeholder="e.g. Climate technology headlines" /></label>
-        <label>Exact keyword or phrase<input value={keyword} maxLength={120} required onChange={e => setKeyword(e.target.value)} placeholder="e.g. climate" /></label>
-        <label>Source<select value={source} onChange={e => setSource(e.target.value)}>{state.sources.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+      {state.sources.find(s => s.id === 'ebay')?.status === 'credentials-required' && <p className="notice" role="status">eBay API credentials are not configured. You can save Pings, but checks cannot succeed until the operator connects eBay.</p>}
+      {priceReview && <p className="notice">Confirm a price in the selected currency. No automatic currency conversion has been applied.</p>}
+      <form id="monitor-setup" className="monitor-form" onSubmit={async e => { e.preventDefault(); try {
+        const ebayCriteria = toCriteria(filters);
+        if (priceReview && ebayCriteria.minPrice === undefined && ebayCriteria.maxPrice === undefined) throw new Error('Confirm a price in a supported currency before starting this Ping.');
+        if (await act(editingId ? 'pings/' + editingId : 'pings', editingId ? 'PUT' : 'POST', { request: request || keyword, keyword, sourceIds: ['ebay'], ebayCriteria, folder, delivery })) {
+          setRequest(''); setKeyword(''); setEditingId(null); setFilters(formFilters()); setPriceReview(false); setDelivery('silent');
+        }
+      } catch (reason) { setError(reason.message); } }}>
+        <label>What should Pinged watch?<input value={request} maxLength={1000} required onChange={e => setRequest(e.target.value)} placeholder="e.g. Japanese Pokémon cards under $350" /></label>
+        <label>eBay search keywords<input value={keyword} maxLength={100} required onChange={e => setKeyword(e.target.value)} placeholder="e.g. 1996 Pikachu PSA 10" /></label>
+        <label>eBay marketplace<select value={filters.marketplace} onChange={e => {
+          setField('marketplace', e.target.value);
+          if (MARKETPLACES[e.target.value].currency !== MARKETPLACES[filters.marketplace].currency && (filters.minPrice || filters.maxPrice)) {
+            setFilters(old => ({ ...old, marketplace: e.target.value, minPrice: '', maxPrice: '' })); setPriceReview(true);
+          }
+        }}>{Object.entries(MARKETPLACES).map(([id, market]) => <option key={id} value={id}>{market.name} · {market.currency}</option>)}</select></label>
+        <label>Buying option<select value={filters.buyingOption} onChange={e => setField('buyingOption', e.target.value)}><option value="">Any</option><option value="FIXED_PRICE">Buy It Now</option><option value="AUCTION">Auction</option></select></label>
+        <label>Minimum price ({MARKETPLACES[filters.marketplace].currency})<input type="number" min="0" max="1000000000" step="0.01" placeholder="No minimum" value={filters.minPrice} onChange={e => setField('minPrice', e.target.value)} /></label>
+        <label>Maximum price ({MARKETPLACES[filters.marketplace].currency})<input type="number" min="0" max="1000000000" step="0.01" placeholder="No maximum" value={filters.maxPrice} onChange={e => setField('maxPrice', e.target.value)} /></label>
+        <label>Item location (country code)<input maxLength={2} placeholder="Any · JP for Japan" value={filters.country} onChange={e => setField('country', e.target.value.toUpperCase())} /></label>
+        <label>eBay condition IDs (optional)<input placeholder="Any · comma-separated IDs" value={filters.conditionIds} onChange={e => setField('conditionIds', e.target.value)} /></label>
         <label>Folder<input value={folder} maxLength={60} onChange={e => setFolder(e.target.value)} /></label>
         <label>Delivery<select value={delivery} onChange={event => setDelivery(event.target.value)}><option value="silent">Silent Ping · inbox only</option><option value="push" disabled={!state.notifications.push || !state.notifications.devices}>{state.notifications.push ? "Push · browser notification" : "Push · not configured yet"}</option></select></label>
         <button className="primary-button" disabled={busy || (!editingId && active >= 3)}>{editingId ? 'Save changes' : 'Start Ping'}</button>
-        {editingId && <button type="button" className="text-button" disabled={busy} onClick={() => { setEditingId(null); setRequest(''); setKeyword(''); setFolder('Discoveries'); }}>Cancel editing</button>}
+        {editingId && <button type="button" className="text-button" disabled={busy} onClick={() => { setEditingId(null); setRequest(''); setKeyword(''); setFolder('Discoveries'); setFilters(formFilters()); setPriceReview(false); setDelivery('silent'); }}>Cancel editing</button>}
       </form>
       {active >= 3 && <p className="helper-text">Your three free Pings are active. Pause one to try another; keep as many saved ideas as you like.</p>}
-      <p className="helper-text">The local service checks while it is running, at most every 15 minutes. Only the listed RSS source is supported here; its status comes from actual checks.</p>
-      <div className="alert-list">{pings.map(p => <article className="alert-card" key={p.id}><div className="alert-card-top"><span className="draft-badge">{p.enabled ? 'Active' : 'Paused'} · {p.delivery === 'push' ? 'Push + inbox' : 'Silent Ping'}</span><span>{p.folder}</span></div><h3>{p.request}</h3><p>Exact match: “{p.keyword}”</p>{p.sourceIds.map(id => <p key={id}>{state.sources.find(s => s.id === id)?.name} · {p.checks[id] ? `${p.checks[id].status === 'ok' ? 'Checked' : 'Check failed · will retry'} ${new Date(p.checks[id].checkedAt).toLocaleString()}` : 'Awaiting first check'}</p>)}{p.delivery === 'push' && <p className="helper-text">{!state.notifications.devices ? 'No push devices connected; discoveries still reach your inbox.' : (() => { const latest = state.notifications.delivery.filter(event => event.pingId === p.id).at(-1); return latest ? ({ accepted: 'Latest push accepted by provider · device display unconfirmed', pending: 'Latest push queued · will retry if needed', sending: 'Latest push sending', failed: 'Latest push failed · discovery kept in inbox', cancelled: 'Latest push cancelled' }[latest.status]) : 'Push ready for new discoveries'; })()}</p>}<div className="card-actions"><button disabled={busy} className="text-button" onClick={() => { setEditingId(p.id); setRequest(p.request); setKeyword(p.keyword); setFolder(p.folder); setSource(p.sourceIds[0]); setDelivery(p.delivery); document.getElementById('monitor-setup')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>Edit</button><button disabled={busy || (!p.enabled && active >= 3)} className="text-button" onClick={() => act('pings/' + p.id, 'PATCH', { enabled: !p.enabled })}>{p.enabled ? 'Pause' : 'Resume'}</button><button disabled={busy} className="text-button danger" onClick={() => act('pings/' + p.id, 'DELETE')}>Remove</button></div></article>)}</div>
+      <p className="helper-text">The local service checks eBay while running, at most every 15 minutes. The first successful scan sets a silent baseline. Price excludes shipping and taxes; grade and year are search terms, not verified facts.</p>
+      <div className="alert-list">{pings.map(p => <article className="alert-card" key={p.id}><div className="alert-card-top"><span className="draft-badge">{p.enabled ? 'Active' : 'Paused'} · {p.delivery === 'push' ? 'Push + inbox' : 'Silent Ping'}</span><span>{p.folder}</span></div><h3>{p.request}</h3><p>Search: “{p.keyword}”</p>{p.unsupportedSource ? <p>Legacy search · edit to use eBay before resuming.</p> : <p>{describeEbayCriteria(p.ebayCriteria)}</p>}{p.sourceIds.map(id => <p key={id}>{state.sources.find(s => s.id === id)?.name || id} · {p.checks[id] ? `${p.checks[id].status === 'ok' ? 'Checked' : 'Check failed · will retry'} ${new Date(p.checks[id].checkedAt).toLocaleString()}` : 'Awaiting first check'}{p.checks[id]?.truncated && ' · scan limit reached'}</p>)}{p.delivery === 'push' && <p className="helper-text">{!state.notifications.devices ? 'No push devices connected; discoveries still reach your inbox.' : (() => { const latest = state.notifications.delivery.filter(event => event.pingId === p.id).at(-1); return latest ? ({ accepted: 'Latest push accepted by provider · device display unconfirmed', pending: 'Latest push queued · will retry if needed', sending: 'Latest push sending', failed: 'Latest push failed · discovery kept in inbox', cancelled: 'Latest push cancelled' }[latest.status]) : 'Push ready for new discoveries'; })()}</p>}<div className="card-actions"><button disabled={busy} className="text-button" onClick={() => { setEditingId(p.id); setRequest(p.request); setKeyword(p.keyword); setFolder(p.folder); setFilters(formFilters(p.ebayCriteria)); setPriceReview(false); setDelivery(p.delivery); document.getElementById('monitor-setup')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>Edit</button><button disabled={busy || p.unsupportedSource || (!p.enabled && active >= 3)} className="text-button" onClick={() => act('pings/' + p.id, 'PATCH', { enabled: !p.enabled })}>{p.enabled ? 'Pause' : 'Resume'}</button><button disabled={busy} className="text-button danger" onClick={() => act('pings/' + p.id, 'DELETE')}>Remove</button></div></article>)}</div>
     </>}
     {state && tab === 'inbox' && <>
       <div className="inbox-controls"><label>Folder<select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...new Set(pings.map(p => p.folder))].map(f => <option key={f}>{f}</option>)}</select></label><label><input type="checkbox" checked={savedOnly} onChange={e => setSavedOnly(e.target.checked)} /> Saved only</label></div>

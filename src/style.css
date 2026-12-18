@@ -22,3 +22,11 @@
 
 .push-controls { display: block; }
 .push-controls p { margin: 8px 0; }
+
+/* Review actions remain usable at narrow widths. */
+.review-footer { flex-wrap: wrap; gap: 12px; }
+.review-footer > p { flex: 1 1 260px; }
+@media (max-width: 640px) {
+  .review-footer > button { width: 100%; min-height: 44px; }
+  .monitor-form select, .monitor-form input { min-height: 44px; }
+}

@@ -77,8 +77,8 @@ export function createApiServer({ service, accounts, dist = resolve('dist'), all
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const pushConfig = process.env.PINGED_VAPID_PUBLIC_KEY && process.env.PINGED_VAPID_PRIVATE_KEY && process.env.PINGED_VAPID_SUBJECT ? { publicKey: process.env.PINGED_VAPID_PUBLIC_KEY, privateKey: process.env.PINGED_VAPID_PRIVATE_KEY, subject: process.env.PINGED_VAPID_SUBJECT } : undefined;
-  const accounts = process.env.PINGED_ACCOUNTS === '1' ? createAccounts({ directory: resolve('data'), pushConfig }) : null;
-  const service = accounts || createPingService({ store: new FilePollStore(resolve('data/pinged.json')) });
+  const accounts = process.env.PINGED_ACCOUNTS === '1' ? createAccounts({ directory: resolve('data'), pushConfig, ebayOnly: true }) : null;
+  const service = accounts || createPingService({ store: new FilePollStore(resolve('data/pinged.json')), ebayOnly: true });
   const server = createApiServer(accounts ? { accounts } : { service });
   server.listen(8787, '127.0.0.1', () => {
     console.log('Pinged local preview: http://127.0.0.1:8787');

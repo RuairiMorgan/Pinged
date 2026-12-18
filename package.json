@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test",
-    "start": "node server/api.mjs"
+    "start": "node server/api.mjs",
+    "verify:ebay": "node server/verifyEbay.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.7.0",

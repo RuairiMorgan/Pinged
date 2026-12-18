@@ -9,8 +9,8 @@ import LearningPreferences from "./LearningPreferences.jsx";
 
 const EXAMPLES = [
   { label: "Collectibles", prompt: "Find 1996 Japanese Pikachu PSA 10 cards under $500", icon: "✦" },
-  { label: "News", prompt: "Keep me updated on climate technology news", icon: "◌" },
-  { label: "Opportunities", prompt: "Find new product design jobs in Seoul", icon: "↗" }
+  { label: "Watches", prompt: "Find Seiko automatic watches under $150 Buy It Now", icon: "◌" },
+  { label: "Rare finds", prompt: "Find Sericho meteorite slices under $100", icon: "↗" }
 ];
 
 function loadAlerts(storageKey, allowLegacy) {
@@ -62,13 +62,8 @@ function App({ session, logout, busy }) {
     try {
       const plan = buildSearchPlan(query);
       setPreview(plan);
-      setSelectedIds(editingId ? alerts.find(item => item.id === editingId)?.sources.filter(source => plan.recommendedSources.some(candidate => candidate.id === source.id)).map(source => source.id) || [] : plan.recommendedSources.map(source => source.id));
+      setSelectedIds(["ebay"]);
     } catch (reason) { setError(reason.message || "Please describe your alert."); }
-  }
-
-  function toggleSource(id) {
-    setSelectedIds(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
-    setError("");
   }
 
   function saveDraft() {
@@ -90,10 +85,10 @@ function App({ session, logout, busy }) {
       const plan = buildSearchPlan(alert.request);
       setQuery(alert.request);
       setPreview(plan);
-      setSelectedIds(alert.sources.filter(source => plan.recommendedSources.some(candidate => candidate.id === source.id)).map(source => source.id));
+      setSelectedIds(["ebay"]);
       setEditingId(alert.id);
       setTab("home");
-      setNotice("Review the suggested sources, then save your changes.");
+      setNotice("Review the search, then save your changes.");
       setError("");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch { setError("This draft cannot be edited. Create a new alert instead."); }
@@ -139,22 +134,22 @@ function App({ session, logout, busy }) {
         <section className="hero" aria-labelledby="hero-title">
           <div className="hero-kicker"><span className="kicker-line" /> THE THINGS THAT MATTER, ALL IN ONE PLACE</div>
           <h1 id="hero-title">What would you like to <em>stay updated on?</em></h1>
-          <p className="hero-subtitle">Tell us what you’re interested in. We’ll keep you updated.</p>
+          <p className="hero-subtitle">Describe what you’re looking for on eBay.</p>
           <form className="prompt-box" onSubmit={reviewAlert}>
             <label htmlFor="alert-request" className="sr-only">Describe what you want Pinged to monitor</label>
-            <textarea id="alert-request" value={query} onChange={event => { setQuery(event.target.value); if (preview) setPreview(null); }} placeholder="e.g. Find vintage Pokémon cards under $500, or news about electric cars…" rows="3" maxLength="1000" required />
+            <textarea id="alert-request" value={query} onChange={event => { setQuery(event.target.value); if (preview) setPreview(null); }} placeholder="e.g. Find 1996 Pikachu PSA 10 cards under $350 Buy It Now…" rows="3" maxLength="1000" required />
             <div className="prompt-actions"><span><span className="sparkle" aria-hidden="true">✳</span> Describe it naturally</span><button className="primary-button" type="submit">Review alert <Arrow /></button></div>
           </form>
-          <p className="helper-text">No complicated filters. Just tell us what you're looking for.</p>
+          <p className="helper-text">Review the actual search terms, price and buying options before starting.</p>
         </section>
 
         {preview && <section className="review-panel" aria-labelledby="review-heading">
-          <div className="section-heading"><div><span className="eyebrow">STEP 2 OF 2</span><h2 id="review-heading">Review your alert</h2><p>Check the details and choose which sources you want us to support.</p></div><button type="button" className="text-button" onClick={() => { setPreview(null); setEditingId(null); }}>Cancel</button></div>
+          <div className="section-heading"><div><h2 id="review-heading">Review your alert</h2><p>Confirm the proposed search, or save it for later.</p></div><button type="button" className="text-button" onClick={() => { setPreview(null); setEditingId(null); }}>Cancel</button></div>
           <div className="request-summary"><span className="summary-icon" aria-hidden="true">✳</span><div><span className="summary-label">YOUR REQUEST</span><strong>{preview.request}</strong></div></div>
-          <div className="criteria-row"><span className="chip">{preview.category === "collectibles" ? "Collectibles" : preview.category === "news" ? "News" : "General"}</span>{preview.criteria.year && <span className="chip">{preview.criteria.year}</span>}{preview.criteria.gradeCompany && <span className="chip">{preview.criteria.gradeCompany} {preview.criteria.grade}</span>}{preview.criteria.maxPrice !== null && <span className="chip">Under {preview.criteria.currency === "USD" ? "$" : preview.criteria.currency === "GBP" ? "£" : preview.criteria.currency === "KRW" ? "₩" : ""}{preview.criteria.maxPrice.toLocaleString()}</span>}</div>
-          <h3 className="sources-title">Suggested sources <span>Choose one or more</span></h3>
-          <div className="source-grid">{preview.recommendedSources.map(source => <label key={source.id} className={`source-card ${selectedIds.includes(source.id) ? "is-selected" : ""}`}><input type="checkbox" checked={selectedIds.includes(source.id)} onChange={() => toggleSource(source.id)} /><span className="source-name">{source.name}</span><span className="source-readiness">{sourceReadiness(source)}</span></label>)}</div>
-          <div className="review-footer"><p><strong>Heads up:</strong> These are suggested sources, not live connections. Saving creates a draft; it does not start monitoring or send notifications.</p><button type="button" className="primary-button" onClick={saveDraft}>{editingId ? "Save changes" : "Save draft"} <Arrow /></button></div>
+          <div className="criteria-row"><span className="chip">{preview.category === "collectibles" ? "Collectibles" : preview.category === "news" ? "News" : "General"}</span>{preview.criteria.year && <span className="chip">{preview.criteria.year}</span>}{preview.criteria.gradeCompany && <span className="chip">{preview.criteria.gradeCompany} {preview.criteria.grade}</span>}{preview.criteria.maxPrice !== null && <span className="chip">Under {preview.criteria.currency === "USD" ? "$" : preview.criteria.currency === "GBP" ? "£" : preview.criteria.currency === "KRW" ? "₩" : preview.criteria.currency ? preview.criteria.currency + " " : ""}{preview.criteria.maxPrice.toLocaleString()}</span>}</div>
+          <p className="helper-text">Proposed eBay query: <strong>{preview.keyword || "Please enter a keyword"}</strong>. Grade and year are search terms, not verified item facts.</p>{preview.requiresPriceReview && <p className="notice">Confirm a supported marketplace and price before activating. Your requested currency was not automatically converted.</p>}<h3 className="sources-title">Search source</h3>
+          <div className="source-grid">{preview.recommendedSources.map(source => <div key={source.id} className="source-card is-selected"><span className="source-name">{source.name}</span><span className="source-readiness">{sourceReadiness(source)}</span></div>)}</div>
+          <div className="review-footer"><p>Saving creates a draft. Monitoring starts only after you confirm the settings.</p><button type="button" className="secondary-button" onClick={saveDraft}>{editingId ? "Save changes" : "Save draft"} <Arrow /></button><button type="button" className="primary-button" onClick={() => { setMonitoringDraft(preview); setPreview(null); setQuery(""); setEditingId(null); requestAnimationFrame(() => document.getElementById("monitor-setup")?.scrollIntoView({behavior:"smooth",block:"center"})); }}>Set up monitoring <Arrow /></button></div>
           {error && <p className="error" role="alert">{error}</p>}
         </section>}
         {!preview && error && <p className="error standalone-error" role="alert">{error}</p>}
@@ -173,7 +168,7 @@ function App({ session, logout, busy }) {
       {tab === "account" && <section className="tab-page"><span className="eyebrow">YOUR PINGED</span><h1>Account<span className="brand-period">.</span></h1><p className="tab-intro">A simple, transparent place for your preferences.</p><div className="account-grid"><div className="account-card"><span className="account-icon" aria-hidden="true">⌂</span><h2>{session.user ? session.user.username : 'Local preview'}</h2><p>{session.user ? 'Your active Pings and inbox are stored separately for this account. Saved ideas stay in this browser, separated by account.' : 'Your saved ideas stay in this browser. This preview uses a single local workspace.'}</p><span className="status-label">{session.user ? 'Signed in · local account' : 'Local workspace'}</span>{session.user && <button className="secondary-button" disabled={busy} onClick={logout}>Sign out</button>}</div><div className="account-card"><span className="account-icon" aria-hidden="true">↓</span><h2>Your data, your control</h2><p>Download your active and paused Pings, inbox discoveries, learning preferences and saved ideas. Device subscriptions, delivery jobs and internal scheduler data are excluded.</p><button className="secondary-button" type="button" onClick={exportData} disabled={exporting}>{exporting ? 'Preparing export…' : 'Export my data'} <Arrow /></button></div><LearningPreferences accountId={session.user?.id} onReviewSuggestion={suggestion => { setQuery(suggestion.request); setPreview(null); setEditingId(null); setTab('home'); setNotice('Review this suggested idea before saving it. Nothing has been activated.'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} /></div></section>}
     </main>
 
-    <footer className="site-footer"><div><Logo /><p>Stay close to what matters.</p></div><span>Local preview · RSS inbox · Optional configured push</span></footer>
+    <footer className="site-footer"><div><Logo /><p>Stay close to what matters.</p></div><span>Local preview · eBay inbox · Optional configured push</span></footer>
     <nav className="mobile-nav" aria-label="Mobile navigation">{[["home", "⌂", "Home"], ["inbox", "✉", "Inbox"], ["account", "◎", "Account"]].map(([id, icon, label]) => <button key={id} type="button" aria-current={tab === id ? "page" : undefined} onClick={() => { setTab(id); window.scrollTo({ top: 0, behavior: "smooth" }); }}><span aria-hidden="true">{icon}</span>{label}</button>)}</nav>
   </div>;
 }

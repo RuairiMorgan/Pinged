@@ -16,18 +16,20 @@ test("invalid stored values cannot crash draft rendering", () => {
 });
 
 test("draft includes only selected sources and never claims to be active", () => {
-  const plan = buildSearchPlan("latest climate news");
-  const draft = createDraft(plan, ["bbc"], null, "2026-10-14T00:00:00.000Z");
+  const plan = buildSearchPlan("Find Pikachu under $100");
+  const draft = createDraft(plan, ["ebay"], null, "2026-10-14T00:00:00.000Z");
   assert.equal(draft.status, "draft");
-  assert.deepEqual(draft.sources.map(s => s.id), ["bbc"]);
+  assert.deepEqual(draft.sources.map(s => s.id), ["ebay"]);
+  assert.equal(draft.keyword, "Pikachu");
+  assert.equal(draft.ebayCriteria.maxPrice, 100);
   assert.equal(draft.createdAt, "2026-10-14T00:00:00.000Z");
   assert.throws(() => createDraft(plan, []), /Choose at least one/);
 });
 
 test("editing preserves the original id and created date", () => {
-  const plan = buildSearchPlan("latest climate news");
-  const previous = createDraft(plan, ["bbc"], null, "2026-10-14T00:00:00.000Z");
-  const updated = createDraft(plan, ["google-news"], previous, "2026-10-15T00:00:00.000Z");
+  const plan = buildSearchPlan("Find Pikachu under $100");
+  const previous = createDraft(plan, ["ebay"], null, "2026-10-14T00:00:00.000Z");
+  const updated = createDraft(plan, ["ebay"], previous, "2026-10-15T00:00:00.000Z");
   assert.equal(updated.id, previous.id);
   assert.equal(updated.createdAt, previous.createdAt);
   assert.equal(updated.updatedAt, "2026-10-15T00:00:00.000Z");

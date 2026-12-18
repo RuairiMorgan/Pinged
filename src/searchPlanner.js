@@ -1,48 +1,55 @@
-// Initial rule-based search planning. Future versions may use an LLM for richer intent extraction.
-// Suggestions are candidates, not evidence of available listings or supported automated access.
-export const SOURCE_CATALOG = {
-  collectibles: [
-    { id: "ebay", name: "eBay", url: "https://www.ebay.com", mode: "integration-required" },
-    { id: "mercari-jp", name: "Mercari Japan", url: "https://jp.mercari.com", mode: "integration-required" },
-    { id: "yahoo-jp", name: "Yahoo! Auctions Japan", url: "https://auctions.yahoo.co.jp", mode: "integration-required" },
-    { id: "cardmarket", name: "Cardmarket", url: "https://www.cardmarket.com", mode: "integration-required" },
-    { id: "tcgplayer", name: "TCGplayer", url: "https://www.tcgplayer.com", mode: "integration-required" }
-  ],
-  news: [
-    { id: "google-news", name: "Google News", url: "https://news.google.com", mode: "rss" },
-    { id: "bbc", name: "BBC News", url: "https://www.bbc.com/news", mode: "rss" },
-    { id: "reuters", name: "Reuters", url: "https://www.reuters.com", mode: "integration-required" }
-  ],
-  general: [
-    { id: "google", name: "Google Search", url: "https://www.google.com", mode: "integration-required" },
-    { id: "bing", name: "Bing", url: "https://www.bing.com", mode: "integration-required" },
-    { id: "google-news", name: "Google News", url: "https://news.google.com", mode: "rss" }
-  ]
-};
-export const PLAN_LIMITS = Object.freeze({
-  free: { intervalHours: 24, maxAlerts: 3, maxSourcesPerAlert: 3 },
-  pro: { intervalHours: 1, maxAlerts: 25, maxSourcesPerAlert: 10 }
+import { MARKETPLACES } from './ebayCriteria.js';
+
+// A transparent rule-based draft; the user must confirm the actual query and filters.
+export const SOURCE_CATALOG = Object.freeze({
+  ebay: { id: 'ebay', name: 'eBay', url: 'https://www.ebay.com', mode: 'ebay-api' }
 });
-export function buildSearchPlan(description, plan = "free") {
-  if (typeof description !== "string" || !description.trim()) throw new Error("Describe what to find");
-  if (!PLAN_LIMITS[plan]) throw new Error("Unknown plan");
+export const PLAN_LIMITS = Object.freeze({
+  free: { intervalHours: 0.25, maxAlerts: 3, maxSourcesPerAlert: 1 },
+  pro: { intervalHours: 0.25, maxAlerts: 25, maxSourcesPerAlert: 1 }
+});
+const PRICE = /\b(?:under|below|less than|max(?:imum)?|up to|over|above|at least|min(?:imum)?)\s*(?:(USD|GBP|EUR|AUD|CAD|KRW|JPY)\s*|([$£€₩¥]))?([\d,]+(?:\.\d{1,2})?)(?:\s*(USD|GBP|EUR|AUD|CAD|KRW|JPY))?/gi;
+const CURRENCY = { '$': 'USD', '£': 'GBP', '€': 'EUR', '₩': 'KRW', '¥': 'JPY' };
+const LOCATIONS = { japan: 'JP', korea: 'KR', 'south korea': 'KR', ireland: 'IE', 'united kingdom': 'GB', uk: 'GB', 'united states': 'US', usa: 'US', germany: 'DE', australia: 'AU', canada: 'CA' };
+
+export function buildSearchPlan(description, plan = 'free') {
+  if (typeof description !== 'string' || !description.trim()) throw new Error('Describe what to find');
+  if (!Object.hasOwn(PLAN_LIMITS, plan)) throw new Error('Unknown plan');
   const request = description.trim().slice(0, 1000);
-  const collectibles = /pok[eé]mon|pikachu|psa\s*\d+|trading card|graded card|charizard/i.test(request);
-  const news = /news|article|headline|breaking|reporting/i.test(request);
-  const category = collectibles ? "collectibles" : news ? "news" : "general";
+  const category = /pok[eé]mon|pikachu|psa\s*\d+|trading card|graded card|charizard/i.test(request) ? 'collectibles' : 'general';
   const grade = request.match(/\b(PSA|BGS|CGC)\s*(10|[1-9])\b/i);
-  const price = request.match(/(?:under|below|less than|max(?:imum)?|up to)\s*(?:\$|USD\s*|£|GBP\s*|₩|KRW\s*)?([\d,]+(?:\.\d{1,2})?)/i);
-  const currency = /₩|\bKRW\b/i.test(request) ? "KRW" : /£|\bGBP\b/i.test(request) ? "GBP" : /\$|\bUSD\b/i.test(request) ? "USD" : null;
-  const year = request.match(/\b(19\d{2}|20\d{2})\b/);
-  const limits = PLAN_LIMITS[plan];
+  let maxPrice = null, minPrice = null, currency = null, conflictingCurrency = false;
+  let keyword = request.replace(PRICE, (match, before, symbol, amount, after) => {
+    const code = (before || after || CURRENCY[symbol] || 'USD').toUpperCase();
+    if (currency && currency !== code) conflictingCurrency = true;
+    currency = code;
+    const amountValue = Number(amount.replaceAll(',', ''));
+    if (/^(?:over|above|at least|min)/i.test(match)) minPrice = amountValue;
+    else maxPrice = amountValue;
+    return ' ';
+  });
+  const location = keyword.match(/\b(?:located in|seller in|item location(?: in|:)?|from)\s+(south korea|united kingdom|united states|japan|korea|ireland|uk|usa|germany|australia|canada)\b/i);
+  if (location) keyword = keyword.replace(location[0], ' ');
+  const buyNow = /\bbuy[ -]it[ -]now\b|\bfixed[ -]price\b/i.test(keyword);
+  const auction = /\bauction(?:s)? only\b/i.test(keyword);
+  keyword = keyword.replace(/\bbuy[ -]it[ -]now\b|\bfixed[ -]price\b|\bauctions? only\b/gi, ' ')
+    .replace(/^\s*(?:please\s+)?(?:find|show me|watch for|looking for|alert me (?:about|when)|ping me (?:about|when)|keep me updated on)\s+/i, '')
+    .replace(/\b(?:on eBay|for sale)\b/gi, ' ')
+    .replace(/\s+/g, ' ').replace(/^[,.;\s]+|[,.;?!\s]+$/g, '');
+  const marketplace = Object.keys(MARKETPLACES).find(key => MARKETPLACES[key].currency === (currency || 'USD')) || 'EBAY_US';
+  const requiresPriceReview = conflictingCurrency || Boolean(currency && MARKETPLACES[marketplace].currency !== currency);
+  const year = keyword.match(/\b(19\d{2}|20\d{2})\b/);
   return {
     request, category,
-    criteria: { year: year ? Number(year[1]) : null, gradeCompany: grade?.[1]?.toUpperCase() || null, grade: grade ? Number(grade[2]) : null, maxPrice: price ? Number(price[1].replaceAll(",", "")) : null, currency },
-    recommendedSources: SOURCE_CATALOG[category].slice(0, 3),
-    alternativeSources: SOURCE_CATALOG[category].slice(3),
-    schedule: { intervalHours: limits.intervalHours },
-    limits,
-    status: "draft",
-    disclaimer: "Suggested sources require working integrations before automated searches can run."
+    criteria: { year: year ? Number(year[1]) : null, gradeCompany: grade?.[1]?.toUpperCase() || null, grade: grade ? Number(grade[2]) : null, minPrice, maxPrice, currency },
+    keyword,
+    ebayCriteria: { marketplace, ...(requiresPriceReview ? {} : { ...(minPrice !== null ? { minPrice } : {}), ...(maxPrice !== null ? { maxPrice } : {}) }), ...(buyNow !== auction ? { buyingOption: buyNow ? 'FIXED_PRICE' : 'AUCTION' } : {}), ...(location ? { country: LOCATIONS[location[1].toLowerCase()] } : {}) },
+    requiresPriceReview,
+    recommendedSources: [SOURCE_CATALOG.ebay],
+    alternativeSources: [],
+    schedule: { intervalHours: PLAN_LIMITS[plan].intervalHours },
+    limits: PLAN_LIMITS[plan],
+    status: 'draft',
+    disclaimer: 'Review your query and filters. eBay search terms are not independent verification of grade, year or authenticity.'
   };
 }

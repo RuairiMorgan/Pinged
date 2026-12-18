@@ -12,7 +12,7 @@ const SESSION_AGE = 7 * 24 * 60 * 60_000;
 export const SESSION_COOKIE = 'pinged_session';
 
 // Opt-in local accounts. One process owns all stores; not a hosted identity provider.
-export function createAccounts({ directory, store = new FilePollStore(resolve(directory, 'accounts.json')), now = Date.now, checker, pushConfig, pushSender } = {}) {
+export function createAccounts({ directory, store = new FilePollStore(resolve(directory, 'accounts.json')), now = Date.now, checker, pushConfig, pushSender, ebayOnly = false, ebayConfigured } = {}) {
   const services = new Map(), attempts = new Map();
   const deliverPush = pushConfig ? pushSender || createPushSender(pushConfig) : undefined;
   let hashing = 0;
@@ -78,7 +78,7 @@ export function createAccounts({ directory, store = new FilePollStore(resolve(di
   function serviceFor(user) {
     // Never construct a path from a client-supplied account identifier.
     if (!user || !/^[0-9a-f-]{36}$/.test(user.id)) throw new Error('Invalid account');
-    if (!services.has(user.id)) services.set(user.id, createPingService({ store: new FilePollStore(resolve(directory, 'users', user.id + '.json')), now, checker, pushConfig, pushSender: deliverPush, pushOwner: user.id }));
+    if (!services.has(user.id)) services.set(user.id, createPingService({ store: new FilePollStore(resolve(directory, 'users', user.id + '.json')), now, checker, pushConfig, pushSender: deliverPush, pushOwner: user.id, ebayOnly, ebayConfigured }));
     return services.get(user.id);
   }
   async function runDue() {
