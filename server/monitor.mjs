@@ -64,8 +64,8 @@ async function readLimitedBody(response) {
 
 // Only the server-side source ID is accepted. No user-provided URL is ever fetched.
 // Redirects are rejected. The default transport pins DNS-validated public IPv4 addresses to the HTTPS socket.
-export async function checkFeed(sourceId, keyword, { seen = new Set(), fetcher = safeFeedFetch, timeoutMs = 12000, now = () => new Date(), ebayCriteria, baselineAt, ebayClient } = {}) {
-  if (sourceId === "ebay") return checkEbay(keyword, { seen, now, criteria: ebayCriteria, baselineAt, client: ebayClient });
+export async function checkFeed(sourceId, keyword, { seen = new Set(), fetcher = safeFeedFetch, timeoutMs = 12000, now = () => new Date(), ebayCriteria, baselineAt, ebayClient, ebayScanPool } = {}) {
+  if (sourceId === "ebay") return checkEbay(keyword, { seen, now, criteria: ebayCriteria, baselineAt, client: ebayClient, scanPool: ebayScanPool });
   const source = getFeedSource(sourceId);
   if (typeof keyword !== "string" || !keyword.trim() || keyword.length > MAX_KEYWORD_LENGTH) {
     throw new Error("Keyword must be 1–120 characters");

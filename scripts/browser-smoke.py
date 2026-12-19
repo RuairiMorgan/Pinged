@@ -22,6 +22,8 @@ try:
   page.on('pageerror',lambda err:errors.append(str(err)))
   page.goto(f'http://127.0.0.1:{port}/')
   page.get_by_text('eBay API credentials are not configured',exact=False).wait_for()
+  page.get_by_text('Pinged is free.',exact=False).wait_for()
+  page.get_by_text('0 of 3 active Pings',exact=True).wait_for()
   page.locator('#alert-request').fill('Find 1996 Japanese Pikachu PSA 10 under $350 Buy It Now from Japan')
   page.get_by_role('button',name='Review alert').click()
   page.get_by_text('1996 Japanese Pikachu PSA 10', exact=True).wait_for()
@@ -33,6 +35,7 @@ try:
   page.get_by_role('button',name='Start Ping').click()
   card=page.locator('.live-pings .alert-card').first
   card.get_by_text('Up to 350 USD',exact=False).wait_for()
+  page.get_by_text('1 of 3 active Pings',exact=True).wait_for()
   # The fixture never calls eBay; it emits a controlled simulated 429.
   for _ in range(80):
    state = json.loads(Path(env['PINGED_BROWSER_QA_STORE']).read_text())

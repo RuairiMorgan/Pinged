@@ -73,14 +73,24 @@ run at the same time. The probe has not yet been run against real eBay credentia
   HTTP 429/503 applies a shared, durable cooldown honoring valid Retry-After;
   otherwise a five-minute fallback is used. No partial scan is committed.
   Check deferrals and the next eligible check are displayed in the dashboard.
+  After confirming authorized provider terms, the operator may set
+  `PINGED_EBAY_SHARE_SCANS=1` (off by default). Identical keyword and
+  normalized-filter scans then share complete bounded public Browse results
+  within a 30-second request-start window, with at most 32 entries in
+  process memory. Every Ping applies its own baseline, deduplication and
+  price checks separately; failures are discarded, not cached as successes.
+  Check timestamps reflect the local processing of provider results that may
+  have been fetched by a recent shared scan. Real-world savings are unmeasured.
 - Prices are listing prices, not landed totals; shipping, taxes, currency
   conversion, item authenticity and final availability are not verified.
-- Three active free Pings, saved ideas, pause/resume, editing, folders, feedback
+- Free for all users, no subscription tiers. Three active Pings per account as
+  a provisional fair-use beta limit; saved ideas, pause/resume, editing, folders, feedback
   and optional push. Each Ping retains its 100 newest unsaved discoveries and
   up to 100 explicitly saved discoveries separately. Saved items are not
   displaced by newer listings, and the save cap is disclosed. Discoveries
   preserve the confirmed query and filters at discovery rather than incorrectly
-  inheriting later changes. No billing or paid plan was enabled.
+  inheriting later changes. No billing or paid plan. Optional, disclosed
+  referral revenue is only a future evaluation, with no live tracking enabled.
 
 ## Local account and notification mode
 

@@ -23,6 +23,10 @@ All credential and provider/device steps below require owner authorization.
   Defaults are local caps of 1,000/24h and 30/min, not provider quota assertions.
   Keep the default 15-minute polling cadence until measured demand permits a
   faster operator setting (`PINGED_EBAY_POLL_MINUTES`, 1–60).
+- [ ] Confirm provider terms permit the short-lived reuse of complete identical
+  public Browse scans before enabling `PINGED_EBAY_SHARE_SCANS=1`. Verify the
+  30-second window under real quota and demand;
+  no account-specific history may be shared.
 - [ ] With the app stopped, run `npm run verify:ebay -- "Pikachu PSA 10"`.
   It should report an authenticated single-page result, not necessarily a
   nonzero count. Record status/count only; no private credentials or tokens.
@@ -65,7 +69,10 @@ All credential and provider/device steps below require owner authorization.
 ## Gate 5 — Hosted private beta (separate approval)
 
 - [ ] Agree with the owner on the budget, provider, region, private users
-  and access controls before provisioning anything.
+  and access controls before provisioning anything. Free user access is fixed;
+  measure API/hosting/notification costs against capacity and fair-use limits.
+  Do not implement subscriptions. Optional referral revenue requires a separate
+  owner authorization, approval where required, disclosure and terms review.
 - [ ] Replace single-process JSON with production persistence, transactional
   shared quota and job coordination; provide backups/restoration verification.
 - [ ] Review authentication, secure cookies/HTTPS, access control, secrets

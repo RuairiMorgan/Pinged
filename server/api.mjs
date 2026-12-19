@@ -8,6 +8,7 @@ import { createAccounts, readSessionCookie, sessionCookie } from './accounts.mjs
 import { pushSessionKey } from './push.mjs';
 import { createEbayQuota } from './ebayQuota.mjs';
 import { createEbayClient } from './ebayClient.mjs';
+import { createEbayScanPool } from './ebayMonitor.mjs';
 import { checkFeed } from './monitor.mjs';
 
 const json = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value)); };
@@ -88,7 +89,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     minuteLimit: Number(process.env.PINGED_EBAY_MINUTE_BUDGET ?? 30)
   });
   const ebayClient = createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET, quota });
-  const checker = (sourceId, keyword, options) => checkFeed(sourceId, keyword, { ...options, ebayClient });
+  // Enable shared public results only after confirming authorized API terms.
+  const ebayScanPool = process.env.PINGED_EBAY_SHARE_SCANS === '1' ? createEbayScanPool({ client: ebayClient }) : undefined;
+  const checker = (sourceId, keyword, options) => checkFeed(sourceId, keyword, { ...options, ebayClient, ebayScanPool });
   const pollMinutes = Number(process.env.PINGED_EBAY_POLL_MINUTES ?? 15);
   if (!Number.isInteger(pollMinutes) || pollMinutes < 1 || pollMinutes > 60) throw new Error('Invalid PINGED_EBAY_POLL_MINUTES (1–60)');
   const pollIntervalMs = pollMinutes * 60_000;

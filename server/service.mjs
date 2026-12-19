@@ -137,7 +137,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
     return store.transaction(state => {
       state.pings ||= [];
       if (normalized.delivery === 'push' && !state.pushSubscriptions?.length) bad('Enable push on a device before choosing push delivery.');
-      if (activeCount(state.pings) >= 3) bad('Your three free Pings are active. Pause one first; your saved ideas can stay.');
+      if (activeCount(state.pings) >= 3) bad('Your three active Pings are in use. Pause one first; your saved ideas can stay.');
       if (state.pings.length >= 100) bad('Local monitor storage is full. Remove an old monitor first.');
       const ping = { id: randomUUID(), ...normalized, enabled: true, createdAt: new Date(now()).toISOString(),
         checks: {}, nextDueAt: now(), failures: 0, inbox: [], seen: [] };

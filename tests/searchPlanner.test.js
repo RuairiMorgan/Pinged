@@ -30,16 +30,17 @@ test('unsupported or conflicting currencies require manual review rather than si
 
 test('all drafts recommend only eBay, including generic requests', () => {
   assert.deepEqual(buildSearchPlan('latest climate news').recommendedSources.map(s => s.id), ['ebay']);
-  assert.deepEqual(buildSearchPlan('Pokémon card', 'pro').recommendedSources.map(s => s.id), ['ebay']);
+  assert.deepEqual(buildSearchPlan('Pokémon card').recommendedSources.map(s => s.id), ['ebay']);
 });
 
 test('invalid requests and plans are rejected', () => {
   assert.throws(() => buildSearchPlan(' '));
   assert.throws(() => buildSearchPlan('Pikachu', 'enterprise'));
+  assert.throws(() => buildSearchPlan('Pikachu', 'pro'));
 });
 
 test('eBay-only limit matches actual capabilities', () => {
   assert.equal(PLAN_LIMITS.free.maxAlerts, 3);
   assert.equal(PLAN_LIMITS.free.maxSourcesPerAlert, 1);
-  assert.equal(PLAN_LIMITS.pro.maxSourcesPerAlert, 1);
+  assert.deepEqual(Object.keys(PLAN_LIMITS), ['free']);
 });

@@ -83,7 +83,7 @@ test('legacy RSS Pings are paused without deletion and their slots are free', as
   assert.equal((await service.snapshot()).pings[0].unsupportedSource,true);
   await assert.rejects(service.setEnabled('legacy',true),/legacy Ping/);
   for(let i=0;i<3;i++) await service.create(input);
-  await assert.rejects(service.create(input),/three free Pings/);
+  await assert.rejects(service.create(input),/three active Pings/);
   assert.equal(state.pings.length,4);
 });
 

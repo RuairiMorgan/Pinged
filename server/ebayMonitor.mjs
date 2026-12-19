@@ -7,58 +7,113 @@ const PAGE_SIZE = 50;
 const MAX_PAGES = 5;
 const DOMAINS = new Set(['www.ebay.com', 'www.ebay.co.uk', 'www.ebay.de', 'www.ebay.com.au', 'www.ebay.ca', 'www.ebay.ie']);
 
-export async function checkEbay(keyword, { seen = new Set(), client, now = () => new Date(), criteria, marketplace = 'EBAY_US', baselineAt } = {}) {
-  if (!(seen instanceof Set)) throw new Error('seen must be a Set');
-  const filters = normalizeEbayCriteria(criteria ?? { marketplace });
-  client ??= defaultClient ??= createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET });
-  const batch = new Set();
-  const matches = [];
-  let total = null, truncated = false, scanned = 0, undatedSkipped = 0;
-  let pages = 0, duplicateSkipped = 0, olderSkipped = 0, unsafeSkipped = 0, priceSkipped = 0;
-  const startedAt = now().getTime();
-  const cutoff = Date.parse(baselineAt);
-  // A whole bounded scan must succeed before the service commits the baseline.
+// Only complete, bounded public Browse results can be reused. The pool is
+// process-local and stores no account IDs, baseline, seen IDs, inbox or push data.
+const SHARE_WINDOW_MS = 30_000;
+const MAX_SHARED_SCANS = 32;
+
+async function fetchScan(client, keyword, filters, now) {
+  const startedAt = now();
+  const items = [];
+  let total = null, truncated = false, pages = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const offset = page * PAGE_SIZE;
     const response = await client.search({ query: keyword, ...filters, limit: PAGE_SIZE, offset });
-    const items = response.items;
-    if (!Array.isArray(items)) throw new Error('Invalid eBay page');
+    if (!Array.isArray(response.items) || response.items.length > PAGE_SIZE) throw new Error('Invalid eBay page');
     total = Number.isFinite(response.total) ? response.total : total;
     pages++;
-    scanned += items.length;
-    for (const item of items) {
-      let link;
-      try {
-        const url = new URL(item.url);
-        if (url.protocol !== 'https:' || url.port || url.username || url.password || !DOMAINS.has(url.hostname) || !url.pathname.startsWith('/itm/')) { unsafeSkipped++; continue; }
-        link = url.href;
-      } catch { unsafeSkipped++; continue; }
-      if (typeof item.id !== 'string' || typeof item.title !== 'string') { unsafeSkipped++; continue; }
-      const id = createHash('sha256').update('ebay:' + item.id).digest('hex');
-      if (seen.has(id) || batch.has(id)) { duplicateSkipped++; continue; }
-      batch.add(id);
-      // Timestamped listings that predate activation cannot become "new" simply
-      // because they move into the first result pages after the baseline.
-      const listedAt = Date.parse(item.listedAt);
-      if (Number.isFinite(cutoff)) {
-        // Without a creation timestamp there is no evidence an unseen listing is
-        // new rather than an older listing moved into the bounded scan.
-        if (!Number.isFinite(listedAt) || listedAt > startedAt) { undatedSkipped++; continue; }
-        if (listedAt <= cutoff) { olderSkipped++; continue; }
-      }
-      // Defense in depth: don't deliver a price outside the confirmed range.
-      if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
-        const price = Number(item.price);
-        if (item.price == null || item.price === '' || !Number.isFinite(price) || item.currency !== filters.currency ||
-          (filters.minPrice !== undefined && price < filters.minPrice) ||
-          (filters.maxPrice !== undefined && price > filters.maxPrice)) { priceSkipped++; continue; }
-      }
-      matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: item.price == null ? '' : String(item.price) + ' ' + (item.currency ?? ''), published: item.listedAt, price: item.price, currency: item.currency });
-    }
-    const hasMore = total !== null ? offset + PAGE_SIZE < total : items.length === PAGE_SIZE;
-    if ((hasMore && items.length < PAGE_SIZE) || (!items.length && total !== null && total > offset)) throw new Error('Incomplete eBay page');
+    items.push(...response.items);
+    const hasMore = total !== null ? offset + PAGE_SIZE < total : response.items.length === PAGE_SIZE;
+    if ((hasMore && response.items.length < PAGE_SIZE) || (!response.items.length && total !== null && total > offset)) throw new Error('Incomplete eBay page');
     if (!hasMore) break;
     if (page === MAX_PAGES - 1) truncated = true;
+  }
+  return { startedAt, items, total, truncated, pages };
+}
+
+// Exact query and normalized provider filters only; never merge distinct
+// prices, countries, marketplaces, buying options or conditions. A failed or
+// partial scan is removed, so a later caller cannot mistake it for success.
+// Short-lived sharing reduces duplicate API consumption during scheduler bursts.
+export function createEbayScanPool({ client, now = Date.now } = {}) {
+  if (typeof client?.search !== 'function') throw new Error('eBay client required');
+  const scans = new Map();
+  function evict(key, entry) {
+    if (scans.get(key) !== entry) return;
+    clearTimeout(entry.timer);
+    scans.delete(key);
+  }
+  return Object.freeze({
+    async scan(keyword, criteria) {
+      if (typeof keyword !== 'string' || !keyword.trim() || keyword.trim().length > 100) throw new Error('Invalid search query');
+      const filters = normalizeEbayCriteria(criteria);
+      const key = JSON.stringify([keyword.trim(), filters]);
+      const at = now();
+      for (const [k, entry] of scans) {
+        const age = at - entry.at;
+        if (age < 0 || age >= SHARE_WINDOW_MS) evict(k, entry);
+      }
+      const existing = scans.get(key);
+      if (existing) return existing.promise;
+      const entry = { at, promise: fetchScan(client, keyword.trim(), filters, now) };
+      if (scans.size >= MAX_SHARED_SCANS) {
+        const [oldKey, oldEntry] = scans.entries().next().value;
+        evict(oldKey, oldEntry);
+      }
+      scans.set(key, entry);
+      entry.timer = setTimeout(() => evict(key, entry), SHARE_WINDOW_MS);
+      entry.timer.unref?.();
+      try { return await entry.promise; }
+      catch (error) {
+        evict(key, entry);
+        throw error;
+      }
+    }
+  });
+}
+
+export async function checkEbay(keyword, { seen = new Set(), client, scanPool, now = () => new Date(), criteria, marketplace = 'EBAY_US', baselineAt } = {}) {
+  if (!(seen instanceof Set)) throw new Error('seen must be a Set');
+  const filters = normalizeEbayCriteria(criteria ?? { marketplace });
+  if (!scanPool) client ??= defaultClient ??= createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET });
+  const { startedAt, items, total, truncated, pages } = scanPool
+    ? await scanPool.scan(keyword, filters)
+    : await fetchScan(client, keyword, filters, () => now().getTime());
+  const batch = new Set();
+  const matches = [];
+  const scanned = items.length;
+  let undatedSkipped = 0, duplicateSkipped = 0, olderSkipped = 0, unsafeSkipped = 0, priceSkipped = 0;
+  const cutoff = Date.parse(baselineAt);
+  // Apply every Ping's private cutoff and deduplication separately, after
+  // the shared public provider scan has completed.
+  for (const item of items) {
+    let link;
+    try {
+      const url = new URL(item.url);
+      if (url.protocol !== 'https:' || url.port || url.username || url.password || !DOMAINS.has(url.hostname) || !url.pathname.startsWith('/itm/')) { unsafeSkipped++; continue; }
+      link = url.href;
+    } catch { unsafeSkipped++; continue; }
+    if (typeof item.id !== 'string' || typeof item.title !== 'string') { unsafeSkipped++; continue; }
+    const id = createHash('sha256').update('ebay:' + item.id).digest('hex');
+    if (seen.has(id) || batch.has(id)) { duplicateSkipped++; continue; }
+    batch.add(id);
+    // Timestamped listings that predate activation cannot become "new" simply
+    // because they move into the first result pages after the baseline.
+    const listedAt = Date.parse(item.listedAt);
+    if (Number.isFinite(cutoff)) {
+      // Without a creation timestamp there is no evidence an unseen listing is
+      // new rather than an older listing moved into the bounded scan.
+      if (!Number.isFinite(listedAt) || listedAt > startedAt) { undatedSkipped++; continue; }
+      if (listedAt <= cutoff) { olderSkipped++; continue; }
+    }
+    // Defense in depth: don't deliver a price outside the confirmed range.
+    if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
+      const price = Number(item.price);
+      if (item.price == null || item.price === '' || !Number.isFinite(price) || item.currency !== filters.currency ||
+        (filters.minPrice !== undefined && price < filters.minPrice) ||
+        (filters.maxPrice !== undefined && price > filters.maxPrice)) { priceSkipped++; continue; }
+    }
+    matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: item.price == null ? '' : String(item.price) + ' ' + (item.currency ?? ''), published: item.listedAt, price: item.price, currency: item.currency });
   }
   return { sourceId: 'ebay', checkedAt: now().toISOString(), status: 'ok', totalEntries: total ?? scanned, matches, truncated, undatedSkipped,
     scan: { pages, scanned, totalReported: total, truncated, undatedSkipped, duplicateSkipped, olderSkipped, unsafeSkipped, priceSkipped } };

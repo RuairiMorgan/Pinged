@@ -301,3 +301,38 @@ production deployment is claimed. No spending or changes to V30.
 The recurring development task remains active until the owner says stop.
 Next: user-visible listing quality and responsive/accessibility refinements,
 test hardening, and operational gates in the private beta runbook.
+
+### 2026-12-19 — Free-only product and duplicate-scan efficiency
+
+Starting from verified branch head `3fa2959f` (all 54 tracked local files
+matched its Git blob hashes; preceding CI run 50413193178 passed), reconciled
+the product contract with Ruairi's free-only decision. Removed the obsolete
+nonfunctional Pro planner tier, clarified a uniform provisional three-active-
+Ping beta limit, and kept search, inbox and optional push free. Referral
+monetization is evaluation only, with no live links, enrollment or billing.
+
+Implemented a bounded, process-local pool for identical keyword and normalized
+provider-filter scans. A complete bounded scan can be shared within 30
+seconds of its request start; the pool holds at most 32 entries, expires them
+automatically, and discards failures/partial scans. Distinct marketplace,
+price, condition, item-country, buying option or keyword queries cannot share
+results. Each Ping independently applies its baseline, date cutoff, seen
+IDs, price checks, inbox and push decision. No account data is pooled.
+Check status represents local processing of provider results; a shared scan
+can be slightly older than the local check. The operator must confirm
+authorized provider terms before setting `PINGED_EBAY_SHARE_SCANS=1`;
+sharing is disabled by default. Real savings depend on overlapping searches.
+
+**Verification:** 102 Node tests, locked npm install, Vite production build,
+desktop/mobile Chromium smoke (including free status and active-slot counter),
+and diff check passed. Mocked Browse through the actual client and local
+quota ledger showed three identical two-page scans consumed two Browse
+requests plus one token request instead of six Browse requests plus one
+token request. A two-account integration test confirms independent baselines,
+discoveries and saved state. Tests also verify distinct filters, concurrency,
+expiry, bounded retention, and rejection of a failed second page. No real
+provider access, device push, affiliate enrollment, public deployment or costs
+were incurred. Existing V30 and original branches remain unchanged.
+
+Next: reduce false positives and improve collector-specific search review;
+measure authorized provider quota and costs before increasing fair-use capacity.

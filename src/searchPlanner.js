@@ -5,8 +5,7 @@ export const SOURCE_CATALOG = Object.freeze({
   ebay: { id: 'ebay', name: 'eBay', url: 'https://www.ebay.com', mode: 'ebay-api' }
 });
 export const PLAN_LIMITS = Object.freeze({
-  free: { intervalHours: 0.25, maxAlerts: 3, maxSourcesPerAlert: 1 },
-  pro: { intervalHours: 0.25, maxAlerts: 25, maxSourcesPerAlert: 1 }
+  free: Object.freeze({ intervalHours: 0.25, maxAlerts: 3, maxSourcesPerAlert: 1 })
 });
 const PRICE = /\b(?:under|below|less than|max(?:imum)?|up to|over|above|at least|min(?:imum)?)\s*(?:(USD|GBP|EUR|AUD|CAD|KRW|JPY)\s*|([$£€₩¥]))?([\d,]+(?:\.\d{1,2})?)(?:\s*(USD|GBP|EUR|AUD|CAD|KRW|JPY))?/gi;
 const CURRENCY = { '$': 'USD', '£': 'GBP', '€': 'EUR', '₩': 'KRW', '¥': 'JPY' };
