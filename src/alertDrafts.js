@@ -47,6 +47,7 @@ export function createDraft(plan, selectedIds, previous = null, now = new Date()
     keyword: plan.keyword,
     ebayCriteria: plan.ebayCriteria,
     requiresPriceReview: plan.requiresPriceReview,
+    unverifiedRequirements: plan.unverifiedRequirements || [],
     sources,
     createdAt: previous?.createdAt || now,
     updatedAt: now,

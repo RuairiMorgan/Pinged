@@ -336,3 +336,41 @@ were incurred. Existing V30 and original branches remain unchanged.
 
 Next: reduce false positives and improve collector-specific search review;
 measure authorized provider quota and costs before increasing fair-use capacity.
+
+### 2026-12-20 — Collector request review and safe unsupported constraints
+
+Started from branch head `db4fc143` (55 verified local blob hashes; CI run
+50424464721 passed). Introduced a small shared, rule-based request reviewer
+for common grading population/low-pop and delivery/landed-budget phrases.
+A population count cannot become a listing price in the recognized cases.
+When delivery-related language is present, proposed price bounds are withheld:
+the user may choose an explicit listing-price bound, after reviewing the
+keywords and marketplace. Shipping destinations must not be treated as item
+locations. Unknown wording may remain in the proposed keywords and requires
+manual review; this is not general natural-language intelligence or a
+grading/landed-cost integration.
+
+Review warnings appear in the draft, setup form, active Ping and discovery
+history. Activation and edit require a checked acknowledgment; the server
+independently derives the limitation codes from the request and rejects
+unacknowledged requests even if submitted outside the UI. Older matching
+unreviewed Pings pause before provider checks or queued push delivery and
+retain history. Editing rebuilds the proposed filters for that migration;
+resume is explicit and creates a silent baseline. Saved ideas are reparsed
+with the current planner at setup. New discoveries retain the original
+request and limitation codes even after criteria edits. Mobile capacity
+counter is now visible.
+
+**Verification:** locked npm install, 110 Node tests, Vite production build,
+desktop/mobile Chromium smoke, and diff check passed. Tests cover explicit
+population counts and adjectives, ambiguous count wording, combined
+population/delivery requests, delivery budget and destination, ordinary
+product names, actual HTTP validation and acknowledgment, migration pause/
+resume, persistence of original discovery limitations, and mobile confirmation
+before start and edit. Provider responses are mocked. No live eBay access,
+device delivery, public deployment, referral activation or spending; V30 and
+original branches unchanged. Population, delivery availability, tax, shipping
+price, grade and authenticity remain unverified.
+
+Next: verify CI and improve evidence-based local filtering of explicit
+provider fields, then inbox navigation and private-beta operational readiness.

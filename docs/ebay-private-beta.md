@@ -40,6 +40,12 @@ All credential and provider/device steps below require owner authorization.
   “1996 Pikachu PSA 10 under $350 Buy It Now from Japan”, “Sericho meteorite
   under $100”, and “Seiko automatic watch under $150”. Confirm query, currency,
   item location, price and condition controls before activating.
+- [ ] Review a request such as “Pikachu PSA 10 population below 100 under
+  $350 including shipping to Korea.” Verify that neither population nor a
+  delivered budget is inferred as a listing-price filter, destinations are not
+  item locations, and activation needs acknowledgment. Confirm actual
+  listing price and other filters separately; verify population and delivery
+  terms externally.
 - [ ] Verify each actual first check silently baselines. Existing results must
   not flood the inbox. A check failure or deferred check is **not** success.
 - [ ] Wait for a later newly listed match (timing depends on real listings).

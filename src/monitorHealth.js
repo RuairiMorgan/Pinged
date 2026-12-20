@@ -9,6 +9,7 @@ export function monitorHealth(ping, sourceId) {
   const scan = check?.lastSuccessfulScan;
   let label;
   if (ping.unsupportedSource) label = 'Unsupported source';
+  else if (ping.reviewRequired) label = 'Paused · review required';
   else if (ping.checking) label = 'Checking now…';
   else if (!check) label = ping.enabled ? 'Awaiting first check' : 'Paused · no check yet';
   else if (check.status === 'deferred') {

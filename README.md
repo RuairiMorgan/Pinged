@@ -43,7 +43,16 @@ run at the same time. The probe has not yet been run against real eBay credentia
 - A rule-based planner proposes query terms, marketplace, currency-aware price
   range, buying option and explicit item-location country. Grade, card language,
   year and authenticity are **not independently verified**; they are search terms.
-  Ambiguous or unsupported currencies need manual review.
+  Ambiguous or unsupported currencies need manual review. Common grading
+  population limits, low-pop counts and delivery/landed-cost language are
+  recognized locally as unverified requirements, not inferred price bounds.
+  If delivery-related language is present, the draft does not infer any
+  listing-price bounds; the user may explicitly enter them. Recognition is
+  rule-based and incomplete; review the keyword and marketplace. The server
+  requires explicit acknowledgment before activation or edit, and earlier
+  unreviewed Pings containing recognized limitations pause before checking.
+  Saved ideas are reparsed on setup. New discoveries retain the original
+  request and limitation codes at the time of discovery.
 - The user reviews and confirms the actual keyword and filters; filter settings
   survive edit, restart and data export. Condition IDs can be provided by an
   experienced user. The supported values may vary by eBay category.

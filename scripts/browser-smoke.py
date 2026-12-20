@@ -75,8 +75,34 @@ try:
   assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'mobile horizontal overflow'
   page.get_by_role('button',name='Save draft').click()
   page.get_by_text('Idea saved on this device.',exact=False).wait_for()
+  # Collector checks: neither population nor landed budget becomes price.
+  page.locator('#alert-request').fill('Find Pikachu PSA 10 population below 100 under $350 including shipping to Korea')
+  page.get_by_role('button',name='Review alert').click()
+  page.get_by_text('Not part of automatic matching',exact=True).wait_for()
+  page.get_by_text('No price bound was inferred',exact=False).wait_for()
+  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+  page.locator('.review-panel').get_by_role('button',name='Set up monitoring').click()
+  assert page.get_by_label('eBay search keywords').input_value()=='Pikachu PSA 10'
+  assert page.get_by_label('Maximum price (USD)').input_value()==''
+  assert page.get_by_label('Item location (country code)').input_value()==''
+  start=page.get_by_role('button',name='Start Ping')
+  assert start.is_disabled()
+  page.get_by_label('Maximum price (USD)').fill('300')
+  assert start.is_disabled()
+  page.get_by_role('checkbox',name='I understand.',exact=False).check()
+  assert start.is_enabled()
+  start.click()
+  page.get_by_text('2 of 3 active Pings',exact=True).wait_for()
+  advanced=page.locator('.live-pings .alert-card').filter(has_text='population below 100')
+  advanced.get_by_text('Not verified:',exact=False).wait_for()
+  page.reload()
+  advanced.get_by_text('Not verified:',exact=False).wait_for()
+  advanced.get_by_role('button',name='Edit').click()
+  assert page.get_by_role('button',name='Save changes').is_disabled()
+  assert not page.get_by_role('checkbox',name='I understand.',exact=False).is_checked()
+  page.get_by_role('button',name='Cancel editing').click()
   assert not errors, errors
-  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft; no page errors or horizontal overflow')
+  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation; no page errors or horizontal overflow')
   b.close()
 finally:
  server.terminate();server.wait();temporary.cleanup()

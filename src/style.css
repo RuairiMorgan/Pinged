@@ -43,3 +43,14 @@
 
 .discovery-criteria { margin: 8px 0; font-size: 12px; color: var(--muted); }
 .discovery-criteria summary { cursor: pointer; padding: 6px 0; }
+
+.search-limit-notice { margin-block: 1rem; }
+.search-limit-notice ul { margin: .55rem 0; padding-inline-start: 1.3rem; }
+.search-limit-notice li + li { margin-top: .4rem; }
+.search-limit-notice p { margin-bottom: 0; }
+.monitor-form .review-confirm { grid-column: 1 / -1; margin: 0; }
+.monitor-form .review-choice { display: flex; flex-direction: row; align-items: flex-start; gap: .65rem; cursor: pointer; font-weight: 500; line-height: 1.5; }
+.monitor-form .review-choice input { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; min-height: 1.15rem; padding: 0; margin: .2rem 0 0; accent-color: var(--teal, #087e83); }
+@media (max-width: 640px) {
+  .live-pings .section-heading .muted-label { display: block; max-width: 45%; font-size: 12px; text-align: right; white-space: normal; }
+}
