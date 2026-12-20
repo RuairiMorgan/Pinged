@@ -27,7 +27,7 @@ function scanSummary(scan) {
     !Number.isInteger(scan.scanned) || scan.scanned < 0 || scan.scanned > 250) return null;
   const summary = { pages: scan.pages, scanned: scan.scanned,
     totalReported: Number.isSafeInteger(scan.totalReported) && scan.totalReported >= 0 ? scan.totalReported : null, truncated: scan.truncated === true };
-  for (const key of ['undatedSkipped', 'duplicateSkipped', 'olderSkipped', 'unsafeSkipped', 'priceSkipped']) {
+  for (const key of ['undatedSkipped', 'duplicateSkipped', 'olderSkipped', 'unsafeSkipped', 'priceSkipped', 'filterMismatchSkipped', 'filterEvidenceSkipped']) {
     summary[key] = Number.isInteger(scan[key]) && scan[key] >= 0 && scan[key] <= scan.scanned ? scan[key] : 0;
   }
   return summary;
@@ -299,7 +299,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
                 if (dates && validDate(item.published) && Date.parse(item.published) <= Date.parse(checkedAt)) dates.set(item.id, item.published);
                 if (baseline) continue;
                 arrivals.push({ id: item.id, title: item.title.slice(0, 1000), link: link.href, summary: typeof item.summary === 'string' ? item.summary.slice(0, 4000) : '',
-                  sourceId, matchedKeyword: reserved.keyword, ...(sourceId === 'ebay' ? { listedAt: item.published ?? null, price: item.price ?? null, currency: item.currency ?? null, matchedEbayCriteria: structuredClone(reserved.ebayCriteria || normalizeEbayCriteria()), matchedUnverifiedRequirements: [...(reserved.unverifiedRequirements || [])], matchedRequest: reserved.request } : {}), discoveredAt: checkedAt, saved: false, feedback: null });
+                  sourceId, matchedKeyword: reserved.keyword, ...(sourceId === 'ebay' ? { listedAt: item.published ?? null, price: item.price ?? null, currency: item.currency ?? null, listingEvidence: item.listingEvidence ?? null, matchedEbayCriteria: structuredClone(reserved.ebayCriteria || normalizeEbayCriteria()), matchedUnverifiedRequirements: [...(reserved.unverifiedRequirements || [])], matchedRequest: reserved.request } : {}), discoveredAt: checkedAt, saved: false, feedback: null });
                 ping.checks[sourceId].newMatches++;
               }
               if (sourceId === 'ebay' && baseline) {

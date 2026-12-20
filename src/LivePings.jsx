@@ -3,6 +3,7 @@ import { MARKETPLACES, normalizeEbayCriteria, describeEbayCriteria } from './eba
 import { buildSearchPlan } from './searchPlanner.js';
 import { reviewRequirements, unverifiedMessages } from './searchReview.js';
 import { monitorHealth, formatMoment } from './monitorHealth.js';
+import { filterDiscoveries, describeListingEvidence } from './inboxView.js';
 import { enableBrowserPush, disconnectBrowserPush, supportsPush } from './browserPush.js';
 
 async function api(path, method = 'GET', body, accountId) {
@@ -65,7 +66,8 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
   const [formNotice, setFormNotice] = useState('');
   const unverifiedRequirements = reviewRequirements(request, keyword);
   const setField = (key, value) => setFilters(old => ({ ...old, [key]: value }));
-  const [filter, setFilter] = useState('All'), [savedOnly, setSavedOnly] = useState(false);
+  const [filter, setFilter] = useState(''), [savedOnly, setSavedOnly] = useState(false);
+  const [inboxQuery, setInboxQuery] = useState(''), [inboxOrder, setInboxOrder] = useState('newest'), [inboxLimit, setInboxLimit] = useState(30);
   function resetForm() {
     setRequest(''); setKeyword(''); setEditingId(null); setManualDraftId(null);
     setFilters(formFilters()); setFolder('Discoveries'); setPriceReview(false);
@@ -109,7 +111,11 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
   }
   const pings = state?.pings || [], active = pings.filter(p => p.enabled).length;
   const capacity = state?.limits.active ?? 3;
-  const items = pings.flatMap(p => p.inbox.map(item => ({ ...item, pingId: p.id, folder: p.folder }))).sort((a, b) => b.discoveredAt.localeCompare(a.discoveredAt));
+  const items = pings.flatMap(p => p.inbox.map(item => ({ ...item, pingId: p.id, folder: p.folder })));
+  const folders = [...new Set(pings.map(p => p.folder))].sort();
+  const selectedFolder = folders.includes(filter) ? filter : '';
+  const visibleItems = filterDiscoveries(items, { folder: selectedFolder, savedOnly, query: inboxQuery, order: inboxOrder });
+  function resetInboxFilters() { setFilter(''); setSavedOnly(false); setInboxQuery(''); setInboxOrder('newest'); setInboxLimit(30); }
   const inputFromForm = () => {
     if (!keyword.trim() || keyword.trim().length > 100) throw new Error('Enter eBay search keywords (up to 100 characters).');
     const ebayCriteria = toCriteria(filters);
@@ -147,7 +153,7 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
     document.getElementById('search-form-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   if (tab === 'account') return null;
-  const heading = <div className="section-heading"><h2>{tab === 'inbox' ? 'Your inbox' : 'Active Pings'}</h2><span className="muted-label">{state ? `${active} of ${capacity} active Pings` : 'Monitoring service offline'}</span></div>;
+  const heading = <div className="section-heading"><h2>{tab === 'inbox' ? 'Your inbox' : 'Active Pings'}</h2><span className="muted-label">{state ? tab === 'inbox' ? `${items.length} discoveries` : `${active} of ${capacity} active Pings` : 'Monitoring service offline'}</span></div>;
   return <section className={'alerts-section live-pings' + (tab === 'home' ? ' search-first' : '')} aria-label={tab === 'inbox' ? 'Discoveries' : 'Search and active Pings'}>
     {tab === 'inbox' && heading}
     {tab === 'inbox' && networkError && <p className="error" role="alert">{state ? 'Monitoring status may be out of date. ' : ''}{networkError}</p>}
@@ -164,7 +170,7 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
               setField('marketplace', e.target.value);
               if (MARKETPLACES[e.target.value].currency !== MARKETPLACES[filters.marketplace].currency && (filters.minPrice || filters.maxPrice)) { setFilters(old => ({ ...old, marketplace: e.target.value, minPrice: '', maxPrice: '' })); setPriceReview(true); }
             }}>{Object.entries(MARKETPLACES).map(([id, market]) => <option key={id} value={id}>{market.name} · {market.currency}</option>)}</select></label>
-            <label>Buying option<select value={filters.buyingOption} onChange={e => setField('buyingOption', e.target.value)}><option value="">Any</option><option value="FIXED_PRICE">Buy It Now</option><option value="AUCTION">Auction</option></select></label>
+            <label>Buying option<select value={filters.buyingOption} onChange={e => setField('buyingOption', e.target.value)}><option value="">Buy It Now (eBay default)</option><option value="FIXED_PRICE">Buy It Now</option><option value="AUCTION">Auction</option><option value="ANY">Buy It Now + auction</option></select></label>
             <label>Minimum price ({MARKETPLACES[filters.marketplace].currency})<input type="number" min="0" max="1000000000" step="0.01" placeholder="No minimum" value={filters.minPrice} onChange={e => setField('minPrice', e.target.value)} /></label>
             <label>Maximum price ({MARKETPLACES[filters.marketplace].currency})<input type="number" min="0" max="1000000000" step="0.01" placeholder="No maximum" value={filters.maxPrice} onChange={e => setField('maxPrice', e.target.value)} /></label>
             <label>Item location (country code)<input maxLength={2} placeholder="Any · JP for Japan" value={filters.country} onChange={e => setField('country', e.target.value.toUpperCase())} /></label>
@@ -179,7 +185,7 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
           </div>
           {unverifiedRequirements.length > 0 && <div className="notice search-limit-notice review-confirm"><strong>Review these limitations</strong><ul>{unverifiedMessages(unverifiedRequirements).map(message => <li key={message}>{message}</li>)}</ul><label className="review-choice"><input type="checkbox" checked={acknowledgeUnverified} onChange={event => setAcknowledgeUnverified(event.target.checked)} required /> I understand. Monitor the listing criteria only; I will verify the other requirements myself.</label></div>}
           <div className="search-actions">
-            <p className="helper-text">Price excludes shipping and taxes. Grade and year are search terms, not verified facts.</p>
+            <p className="helper-text">Listing price excludes shipping and taxes; auction prices can change. Grade and year are search terms, not verified facts.</p>
             <div>
               {!editingId && <button type="button" className="secondary-button" disabled={busy || !keyword.trim()} onClick={saveForLater}>{manualDraftId ? 'Update saved search' : 'Save search'}</button>}
               {editingId && <button type="button" className="secondary-button" disabled={busy} onClick={resetForm}>Cancel editing</button>}
@@ -205,9 +211,17 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
       <div className="alert-list">{pings.map(p => <article className="alert-card" key={p.id}><div className="alert-card-top"><span className="draft-badge">{p.enabled ? 'Active' : 'Paused'} · {p.delivery === 'push' ? 'Push + inbox' : 'Silent Ping'}</span><span>{p.folder}</span></div><h3>{p.request}</h3><p>Search: “{p.keyword}”</p>{p.unsupportedSource ? <p>Legacy search · edit to use eBay before resuming.</p> : <p>{describeEbayCriteria(p.ebayCriteria)}</p>}{p.reviewRequired && <p className="notice">Paused for review. Edit and confirm the limitations before resuming.</p>}{Boolean(p.unverifiedRequirements?.length) && <p className="helper-text">Not verified: {unverifiedMessages(p.unverifiedRequirements).join(' ')}</p>}{!p.unsupportedSource && p.sourceIds.map(id => <CheckHealth key={id} ping={p} sourceId={id} sourceName={state.sources.find(s => s.id === id)?.name || id} />)}{p.delivery === 'push' && <p className="helper-text">{!state.notifications.devices ? 'No push devices connected; discoveries still reach your inbox.' : (() => { const latest = state.notifications.delivery.filter(event => event.pingId === p.id).at(-1); return latest ? ({ accepted: 'Latest push accepted by provider · device display unconfirmed', pending: 'Latest push queued · will retry if needed', sending: 'Latest push sending', failed: 'Latest push failed · discovery kept in inbox', cancelled: 'Latest push cancelled' }[latest.status]) : 'Push ready for new discoveries'; })()}</p>}<div className="card-actions"><button disabled={busy} className="text-button" onClick={() => editPing(p)}>Edit</button><button disabled={busy || p.unsupportedSource || p.reviewRequired || (!p.enabled && active >= capacity)} className="text-button" onClick={() => act('pings/' + p.id, 'PATCH', { enabled: !p.enabled })}>{p.enabled ? 'Pause' : 'Resume'}</button><button disabled={busy} className="text-button danger" onClick={() => act('pings/' + p.id, 'DELETE')}>Remove</button></div></article>)}</div>
     </>}
     {state && tab === 'inbox' && <>
-      <div className="inbox-controls"><label>Folder<select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...new Set(pings.map(p => p.folder))].map(f => <option key={f}>{f}</option>)}</select></label><label><input type="checkbox" checked={savedOnly} onChange={e => setSavedOnly(e.target.checked)} /> Saved only</label></div><p className="helper-text">Keep up to 100 saved discoveries per Ping. The 100 most recent unsaved discoveries are retained separately.</p>
-      {!items.filter(item => (filter === 'All' || item.folder === filter) && (!savedOnly || item.saved)).length && <div className="empty-card"><h3>No discoveries here yet</h3><p>Matches appear here after a successful source check. Check failures remain visible on Home.</p></div>}
-      <div className="alert-list">{items.filter(item => (filter === 'All' || item.folder === filter) && (!savedOnly || item.saved)).map(item => <article className="alert-card" key={item.pingId + item.id}><span className="eyebrow">{item.folder} · {item.sourceId}</span><h3><a href={item.link} target="_blank" rel="noopener noreferrer">{item.title}</a></h3><p>{item.summary}</p><p className="helper-text">{item.matchedKeyword ? `Matched “${item.matchedKeyword}”` : 'Earlier discovery · original criteria not recorded'} · discovered {new Date(item.discoveredAt).toLocaleString()}{item.sourceId === 'ebay' && formatMoment(item.listedAt) && <> · listed {formatMoment(item.listedAt)}</>}</p>{Boolean(item.matchedUnverifiedRequirements?.length) && <p className="helper-text">Other requested requirements were not verified.</p>}{item.matchedEbayCriteria && <details className="discovery-criteria"><summary>Search filters at discovery</summary><p>{describeEbayCriteria(item.matchedEbayCriteria)}</p>{item.matchedRequest && <p>Original request: {item.matchedRequest}</p>}{Boolean(item.matchedUnverifiedRequirements?.length) && <p>Not verified: {unverifiedMessages(item.matchedUnverifiedRequirements).join(' ')}</p>}</details>}<div className="card-actions">{[['saved', item.saved ? 'Unsave' : 'Save'], ['useful', 'Useful'], ['not-useful', 'Not useful']].map(([value, label]) => <button key={value} className="text-button" disabled={busy} aria-pressed={value === 'saved' ? item.saved : item.feedback === value} onClick={() => act(`pings/${item.pingId}/feedback`, 'POST', { itemId: item.id, value: item.feedback === value ? 'none' : value })}>{label}</button>)}</div></article>)}</div>
+      <div className="inbox-controls">
+        <label className="inbox-search">Search discoveries<input type="search" value={inboxQuery} placeholder="Search by title, keyword or folder" maxLength={120} onChange={e => { setInboxQuery(e.target.value); setInboxLimit(30); }} /></label>
+        <label>Folder<select value={selectedFolder} onChange={e => { setFilter(e.target.value); setInboxLimit(30); }}><option value="">All folders</option>{folders.map(f => <option key={f} value={f}>{f}</option>)}</select></label>
+        <label>Sort by<select value={inboxOrder} onChange={e => { setInboxOrder(e.target.value); setInboxLimit(30); }}><option value="newest">Newest discoveries</option><option value="oldest">Oldest discoveries</option></select></label>
+        <label className="inbox-saved"><input type="checkbox" checked={savedOnly} onChange={e => { setSavedOnly(e.target.checked); setInboxLimit(30); }} /> Saved only</label>
+      </div>
+      <div className="inbox-results"><p role="status">{visibleItems.length} of {items.length} discoveries{visibleItems.length > inboxLimit ? ` · showing ${inboxLimit}` : ''}</p>{(inboxQuery || selectedFolder || savedOnly || inboxOrder !== 'newest') && <button className="text-button" onClick={resetInboxFilters}>Clear filters</button>}</div>
+      {!visibleItems.length && <div className="empty-card"><h3>{items.length ? 'No discoveries match these filters' : 'No discoveries here yet'}</h3><p>{items.length ? 'Try clearing your search or filters.' : 'Matches appear here after a successful source check. Check failures remain visible on Home.'}</p></div>}
+      <div className="alert-list">{visibleItems.slice(0, inboxLimit).map(item => <article className="alert-card" key={item.pingId + item.id}><span className="eyebrow">{item.folder} · {item.sourceId}</span><h3><a href={item.link} target="_blank" rel="noopener noreferrer">{item.title}</a></h3><p className="discovery-price">{item.summary}</p>{describeListingEvidence(item.listingEvidence) && <p className="discovery-evidence">{describeListingEvidence(item.listingEvidence)} <span>· at discovery</span></p>}<p className="helper-text">{item.matchedKeyword ? `Matched “${item.matchedKeyword}”` : 'Earlier discovery · original criteria not recorded'} · discovered {new Date(item.discoveredAt).toLocaleString()}{item.sourceId === 'ebay' && formatMoment(item.listedAt) && <> · listed {formatMoment(item.listedAt)}</>}</p>{Boolean(item.matchedUnverifiedRequirements?.length) && <p className="helper-text">Other requested requirements were not verified.</p>}{item.matchedEbayCriteria && <details className="discovery-criteria"><summary>Search filters at discovery</summary><p>{describeEbayCriteria(item.matchedEbayCriteria)}</p>{item.matchedRequest && <p>Original request: {item.matchedRequest}</p>}{Boolean(item.matchedUnverifiedRequirements?.length) && <p>Not verified: {unverifiedMessages(item.matchedUnverifiedRequirements).join(' ')}</p>}</details>}<div className="card-actions">{[['saved', item.saved ? 'Unsave' : 'Save'], ['useful', 'Useful'], ['not-useful', 'Not useful']].map(([value, label]) => <button key={value} className="text-button" disabled={busy} aria-pressed={value === 'saved' ? item.saved : item.feedback === value} onClick={() => act(`pings/${item.pingId}/feedback`, 'POST', { itemId: item.id, value: item.feedback === value ? 'none' : value })}>{label}</button>)}</div></article>)}</div>
+      {visibleItems.length > inboxLimit && <button className="secondary-button inbox-more" onClick={() => setInboxLimit(limit => limit + 30)}>Show more discoveries</button>}
+      <p className="helper-text">Keep up to 100 saved discoveries per Ping. The 100 most recent unsaved discoveries are retained separately. Listing details and prices may have changed since discovery.</p>
     </>}
   </section>;
 }

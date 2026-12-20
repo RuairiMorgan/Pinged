@@ -39,11 +39,11 @@ export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now
     if(minPrice!==undefined && maxPrice!==undefined && minPrice>maxPrice) throw new Error('Invalid price range');
     if(minPrice!==undefined || maxPrice!==undefined){
       if(!/^[A-Z]{3}$/.test(currency)) throw new Error('Invalid currency');
-      filters.push('price:['+(minPrice??'')+'..'+(maxPrice??'')+']','priceCurrency:'+currency);
+      filters.push('price:['+(minPrice??'')+(maxPrice===undefined?'':'..'+maxPrice)+']','priceCurrency:'+currency);
     }
     if(buyingOption!==undefined){
-      if(!['FIXED_PRICE','AUCTION'].includes(buyingOption)) throw new Error('Invalid buying option');
-      filters.push('buyingOptions:{'+buyingOption+'}');
+      if(!['FIXED_PRICE','AUCTION','ANY'].includes(buyingOption)) throw new Error('Invalid buying option');
+      filters.push('buyingOptions:{'+(buyingOption==='ANY'?'FIXED_PRICE|AUCTION':buyingOption)+'}');
     }
     if(conditionIds!==undefined){
       if(!Array.isArray(conditionIds)||!conditionIds.length||conditionIds.some(x=>!Number.isInteger(x)||x<1)) throw new Error('Invalid condition IDs');
@@ -71,6 +71,6 @@ export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now
     if (data.itemSummaries?.length > limit) throw new Error('Invalid eBay page size');
     if (data.itemSummaries?.some(x => !x || typeof x.itemId !== 'string' || !x.itemId.length || typeof x.title !== 'string' || !x.title.trim())) throw new Error('Incomplete eBay result');
     if (Array.isArray(data.errors) && data.errors.length) throw new Error('Invalid eBay search response');
-    return {items:(data.itemSummaries ?? []).map(x=>({id:x.itemId,title:x.title,price:x.price?.value??null,currency:x.price?.currency??null,url:x.itemWebUrl??null,image:x.image?.imageUrl??null,listedAt:x.itemCreationDate??null,marketplace})),total:Number.isFinite(data.total)?data.total:null};
+    return {items:(data.itemSummaries ?? []).map(x=>({id:x.itemId,title:x.title,price:x.price?.value??null,currency:x.price?.currency??null,url:x.itemWebUrl??null,image:x.image?.imageUrl??null,listedAt:x.itemCreationDate??null,marketplace, buyingOptions:Array.isArray(x.buyingOptions)?x.buyingOptions:null, conditionId:x.conditionId??null, country:x.itemLocation?.country??null})),total:Number.isFinite(data.total)?data.total:null};
   }};
 }

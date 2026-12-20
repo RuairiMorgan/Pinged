@@ -119,3 +119,18 @@
 }
 
 .advanced-filters[hidden], #assistant-content[hidden] { display: none; }
+
+/* Inbox browsing is local to the retained discoveries. */
+.inbox-controls{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:14px;padding:18px;border:1px solid var(--line);border-radius:17px;background:#f8fbfa;margin:18px 0 12px}
+.inbox-controls label{min-width:0;color:var(--ink);font-size:12px;font-weight:700}
+.inbox-controls input[type=search]{min-width:0;width:100%;padding:12px;border:1px solid #d8e2e2;border-radius:10px;background:#fff;font:inherit;color:inherit}
+.inbox-controls select{min-width:0;font-size:13px}
+.inbox-controls .inbox-saved{flex-direction:row;align-items:center;min-height:43px;white-space:nowrap}
+.inbox-saved input{accent-color:var(--teal);width:18px;height:18px}
+.inbox-results{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 14px;color:var(--muted);font-size:13px}
+.inbox-results p{margin:0}
+.discovery-price{font-size:18px;font-weight:750;margin:8px 0}
+.discovery-evidence{font-size:12px;color:#45676a;line-height:1.5;margin:6px 0}
+.discovery-evidence span{color:var(--muted)}
+.inbox-more{display:flex;margin:24px auto 0}
+@media(max-width:740px){.inbox-controls{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:14px}.inbox-search{grid-column:1/-1}.inbox-controls .inbox-saved{grid-column:1/-1;min-height:auto}}

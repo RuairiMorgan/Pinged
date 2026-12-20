@@ -5,6 +5,30 @@ import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
 let defaultClient;
 const PAGE_SIZE = 50;
 const MAX_PAGES = 5;
+const KNOWN_BUYING_OPTIONS = new Set(['FIXED_PRICE', 'AUCTION', 'BEST_OFFER', 'CLASSIFIED_AD']);
+function listingEvidence(item) {
+  const buyingOptions = Array.isArray(item.buyingOptions)
+    ? [...new Set(item.buyingOptions.filter(x => KNOWN_BUYING_OPTIONS.has(x)))] : [];
+  const conditionId = (typeof item.conditionId === 'string' && /^[1-9][0-9]{0,5}$/.test(item.conditionId))
+    ? Number(item.conditionId) : item.conditionId;
+  return {
+    buyingOptions,
+    conditionId: Number.isInteger(conditionId) && conditionId > 0 && conditionId <= 999999 ? conditionId : null,
+    country: typeof item.country === 'string' && /^[A-Z]{2}$/.test(item.country) ? item.country : null
+  };
+}
+function checkEvidence(filters, evidence) {
+  // Only explicit criteria are checked locally. Missing evidence is not
+  // a match, even if the provider returned the listing for this query.
+  const checks = [
+    [filters.buyingOption, evidence.buyingOptions.length > 0, filters.buyingOption === 'ANY' ? evidence.buyingOptions.some(x => x === 'FIXED_PRICE' || x === 'AUCTION') : evidence.buyingOptions.includes(filters.buyingOption)],
+    [filters.country, evidence.country !== null, evidence.country === filters.country],
+    [filters.conditionIds, evidence.conditionId !== null, filters.conditionIds?.includes(evidence.conditionId)]
+  ].filter(([requested]) => requested !== undefined);
+  if (checks.some(([, present, matches]) => present && !matches)) return 'mismatch';
+  if (checks.some(([, present]) => !present)) return 'missing';
+  return 'match';
+}
 const DOMAINS = new Set(['www.ebay.com', 'www.ebay.co.uk', 'www.ebay.de', 'www.ebay.com.au', 'www.ebay.ca', 'www.ebay.ie']);
 
 // Only complete, bounded public Browse results can be reused. The pool is
@@ -82,7 +106,7 @@ export async function checkEbay(keyword, { seen = new Set(), client, scanPool, n
   const batch = new Set();
   const matches = [];
   const scanned = items.length;
-  let undatedSkipped = 0, duplicateSkipped = 0, olderSkipped = 0, unsafeSkipped = 0, priceSkipped = 0;
+  let undatedSkipped = 0, duplicateSkipped = 0, olderSkipped = 0, unsafeSkipped = 0, priceSkipped = 0, filterMismatchSkipped = 0, filterEvidenceSkipped = 0;
   const cutoff = Date.parse(baselineAt);
   // Apply every Ping's private cutoff and deduplication separately, after
   // the shared public provider scan has completed.
@@ -108,13 +132,18 @@ export async function checkEbay(keyword, { seen = new Set(), client, scanPool, n
     }
     // Defense in depth: don't deliver a price outside the confirmed range.
     if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
-      const price = Number(item.price);
-      if (item.price == null || item.price === '' || !Number.isFinite(price) || item.currency !== filters.currency ||
+      const price = typeof item.price === 'number' ? item.price :
+        typeof item.price === 'string' && /^\d+(?:\.\d+)?$/.test(item.price) ? Number(item.price) : NaN;
+      if (!Number.isFinite(price) || price < 0 || item.currency !== filters.currency ||
         (filters.minPrice !== undefined && price < filters.minPrice) ||
         (filters.maxPrice !== undefined && price > filters.maxPrice)) { priceSkipped++; continue; }
     }
-    matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: item.price == null ? '' : String(item.price) + ' ' + (item.currency ?? ''), published: item.listedAt, price: item.price, currency: item.currency });
+    const evidence = listingEvidence(item);
+    const verified = checkEvidence(filters, evidence);
+    if (verified === 'mismatch') { filterMismatchSkipped++; continue; }
+    if (verified === 'missing') { filterEvidenceSkipped++; continue; }
+    matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: item.price == null ? '' : String(item.price) + ' ' + (item.currency ?? ''), published: item.listedAt, price: item.price, currency: item.currency, listingEvidence: evidence });
   }
   return { sourceId: 'ebay', checkedAt: now().toISOString(), status: 'ok', totalEntries: total ?? scanned, matches, truncated, undatedSkipped,
-    scan: { pages, scanned, totalReported: total, truncated, undatedSkipped, duplicateSkipped, olderSkipped, unsafeSkipped, priceSkipped } };
+    scan: { pages, scanned, totalReported: total, truncated, undatedSkipped, duplicateSkipped, olderSkipped, unsafeSkipped, priceSkipped, filterMismatchSkipped, filterEvidenceSkipped } };
 }

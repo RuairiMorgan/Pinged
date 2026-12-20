@@ -6,13 +6,16 @@ test('caches OAuth token and normalizes search results',async()=>{
   const calls=[];
   const client=createEbayClient({clientId:'test',clientSecret:'test',fetchImpl:async(url,options)=>{
     calls.push([String(url),options]);
-    return String(url).includes('/oauth2/token') ? json({access_token:'mock',expires_in:7200}) : json({total:1,itemSummaries:[{itemId:'v1|123|0',title:'Card',price:{value:'20.00',currency:'USD'}}]});
+    return String(url).includes('/oauth2/token') ? json({access_token:'mock',expires_in:7200}) : json({total:1,itemSummaries:[{itemId:'v1|123|0',title:'Card',price:{value:'20.00',currency:'USD'},buyingOptions:['FIXED_PRICE'],conditionId:'3000',itemLocation:{country:'JP'}}]});
   }});
   const result=await client.search({query:'PSA 10'});
   await client.search({query:'watch'});
   assert.equal(calls.length,3);
   assert.equal(result.items[0].price,'20.00');
   assert.equal(result.items[0].listedAt,null);
+  assert.deepEqual(result.items[0].buyingOptions,['FIXED_PRICE']);
+  assert.equal(result.items[0].conditionId,'3000');
+  assert.equal(result.items[0].country,'JP');
   assert.equal(calls[1][1].headers.Authorization,'Bearer mock');
 });
 test('rejects invalid query without network',async()=>{
@@ -41,6 +44,8 @@ test('encodes advanced filters',async()=>{
  }});
  await client.search({query:'PSA 10',maxPrice:350,buyingOption:'FIXED_PRICE',conditionIds:[3000],country:'JP'});
  assert.equal(search.searchParams.get('filter'),'price:[..350],priceCurrency:USD,buyingOptions:{FIXED_PRICE},conditionIds:{3000},itemLocationCountry:JP');
+ await client.search({query:'watch',minPrice:100,buyingOption:'ANY'});
+ assert.equal(search.searchParams.get('filter'),'price:[100],priceCurrency:USD,buyingOptions:{FIXED_PRICE|AUCTION}');
  await assert.rejects(client.search({query:'watch',minPrice:100,maxPrice:50}),/Invalid price range/);
 });
 

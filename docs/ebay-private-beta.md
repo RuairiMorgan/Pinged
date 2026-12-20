@@ -55,6 +55,12 @@ All credential and provider/device steps below require owner authorization.
 - [ ] Wait for a later newly listed match (timing depends on real listings).
   Inspect the actual listing, price, currency and buying option on eBay.
   Grade, language, year and authenticity remain user-verified.
+- [ ] Try the explicit Buy It Now + auction filter and minimum-only price.
+  Confirm selected country, condition ID and buying option against the
+  returned summary. Review counts of missing or conflicting evidence; confirm
+  actual listing details on eBay, including whether auction prices have changed.
+- [ ] Search the inbox by title/keyword, combine folder and saved filters,
+  sort by discovery time, save a discovery and reopen it after refresh.
 - [ ] Confirm duplicate discovery suppression, price filters, edit/pause/resume,
   restart persistence, filtering history on saved discoveries, truthful last
   successful scan metrics after deferral, and scan-limit / missing-date /

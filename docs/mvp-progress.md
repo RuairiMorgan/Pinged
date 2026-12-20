@@ -402,3 +402,38 @@ credential changes, referral activation or spending; original/V30 unchanged.
 Next: improve inbox search/sort and listing evidence matching; prepare
 authorized provider and device acceptance, then evaluate affordable hosted
 private beta infrastructure without compromising free access.
+
+
+### 2026-12-20 — Evidence-checked listing filters and searchable inbox
+
+Started from verified branch head `dc648837` (57 matching local blob
+hashes, latest GitHub Actions successful). eBay's documented default is
+Buy It Now; corrected the misleading Any label without silently broadening
+existing filters. Added an explicit Buy It Now + auction selection plus the
+documented lower-bound-only price syntax. Browse summary buying options,
+condition ID and item-location country are normalized and checked locally
+when explicitly selected. A listing with unknown evidence or conflicting
+fields is skipped; counters distinguish those cases and survive later
+deferrals. Price validation also rejects blank, negative or nondecimal
+amounts. Captured listing evidence remains in the discovery after criteria
+changes. It is not independently authenticated, and auction prices may
+change. No extra provider calls. Relevant official reference:
+https://www.developer.ebay.com/api-docs/buy/ref-buy-browse-filters.html
+
+Inbox now has local multi-term text search, exact folder selection (including
+a folder literally named All), saved-only filtering, newest/oldest discovery
+sort, result count, clear/reset, distinct empty-filter state, and batches
+of 30. Discovery cards show evidence at discovery, not current facts.
+All features remain free; original branches and V30 unchanged.
+
+**Verification:** 119 Node tests, Vite build, desktop/mobile Chromium
+smoke including 33 simulated inbox entries, filtering combinations, save
+persistence, show more and no overflow/page errors. Actual HTTP test
+exercises mismatched country, buying option, missing condition, over-price
+and successful discovery; only exact evidenced matches enter the inbox.
+No real eBay calls, device delivery, public hosting, affiliate changes
+or spending. The private beta still requires authorized production API
+verification, actual newer listing discovery and device acceptance.
+
+Next: strengthen deployment readiness and precise matching, evaluate real
+API access with the owner, and review accessibility/operational safeguards.

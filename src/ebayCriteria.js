@@ -22,7 +22,7 @@ export function normalizeEbayCriteria(input = {}) {
   }
   if (result.minPrice !== undefined && result.maxPrice !== undefined && result.minPrice > result.maxPrice) throw new Error('Minimum price cannot exceed maximum price.');
   if (input.buyingOption !== undefined) {
-    if (!['FIXED_PRICE', 'AUCTION'].includes(input.buyingOption)) throw new Error('Choose Buy It Now, Auction or Any.');
+    if (!['FIXED_PRICE', 'AUCTION', 'ANY'].includes(input.buyingOption)) throw new Error('Choose Buy It Now, Auction, both, or the eBay default.');
     result.buyingOption = input.buyingOption;
   }
   if (input.country !== undefined) {
@@ -42,7 +42,7 @@ export function describeEbayCriteria(criteria = {}) {
   const parts = [MARKETPLACES[c.marketplace].name];
   if (c.minPrice !== undefined) parts.push('From ' + c.minPrice + ' ' + c.currency);
   if (c.maxPrice !== undefined) parts.push('Up to ' + c.maxPrice + ' ' + c.currency);
-  if (c.buyingOption) parts.push(c.buyingOption === 'FIXED_PRICE' ? 'Buy It Now' : 'Auction');
+  parts.push(c.buyingOption === 'AUCTION' ? 'Auction' : c.buyingOption === 'FIXED_PRICE' ? 'Buy It Now' : c.buyingOption === 'ANY' ? 'Buy It Now + auction' : 'Buy It Now (eBay default)');
   if (c.country) parts.push('Item location: ' + c.country);
   if (c.conditionIds) parts.push('Condition: ' + c.conditionIds.join(', '));
   return parts.join(' · ');

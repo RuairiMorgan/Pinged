@@ -14,7 +14,7 @@ const INTERVAL = 15 * 60_000;
 const filters = { marketplace: 'EBAY_US', minPrice: 50, maxPrice: 350, country: 'JP', buyingOption: 'FIXED_PRICE', conditionIds: [3000] };
 const input = { request: 'PSA 10 under $350 from Japan', keyword: 'Pikachu PSA 10', sourceIds: ['ebay'], ebayCriteria: filters };
 const response = (value, status = 200) => new Response(JSON.stringify(value), {status});
-const item = (id, price, listedAt) => ({ itemId: id, title: 'Pikachu PSA 10 ' + id, itemWebUrl: 'https://www.ebay.com/itm/' + id, price: {value: String(price), currency: 'USD'}, itemCreationDate: listedAt });
+const item = (id, price, listedAt) => ({ itemId: id, title: 'Pikachu PSA 10 ' + id, itemWebUrl: 'https://www.ebay.com/itm/' + id, price: {value: String(price), currency: 'USD'}, itemCreationDate: listedAt, buyingOptions: ['FIXED_PRICE'], conditionId: '3000', itemLocation: {country:'JP'} });
 
 test('HTTP create, actual client filter encoding, silent baseline, restart, new listing, dedup and edit', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'pinged-ebay-'));
@@ -53,12 +53,19 @@ test('HTTP create, actual client filter encoding, silent baseline, restart, new 
 
   service = createService(); // durable restart
   clock += INTERVAL;
-  items = [item('new',200,new Date(clock-1000).toISOString()),item('too-expensive',400,new Date(clock-1000).toISOString()),item('old-but-unseen',100,'2026-12-17T00:00:00Z'),...items];
+  items = [item('new',200,new Date(clock-1000).toISOString()),item('too-expensive',400,new Date(clock-1000).toISOString()),item('old-but-unseen',100,'2026-12-17T00:00:00Z'),
+    {...item('wrong-country',100,new Date(clock-1000).toISOString()),itemLocation:{country:'US'}},
+    {...item('missing-condition',100,new Date(clock-1000).toISOString()),conditionId:undefined},
+    {...item('wrong-buying-option',100,new Date(clock-1000).toISOString()),buyingOptions:['AUCTION']},...items];
   await service.runDue();
   let record = (await service.snapshot()).pings[0];
   assert.deepEqual(record.inbox.map(i=>i.title),['Pikachu PSA 10 new']);
   assert.equal(record.inbox[0].price,'200');
   assert.equal(record.inbox[0].currency,'USD');
+  assert.deepEqual(record.inbox[0].listingEvidence,{buyingOptions:['FIXED_PRICE'],conditionId:3000,country:'JP'});
+  assert.equal(record.checks.ebay.lastSuccessfulScan.filterMismatchSkipped,2);
+  assert.equal(record.checks.ebay.lastSuccessfulScan.filterEvidenceSkipped,1);
+  assert.equal(record.checks.ebay.lastSuccessfulScan.priceSkipped,1);
   assert.equal(record.inbox[0].matchedKeyword,'Pikachu PSA 10');
   assert.equal(record.inbox[0].matchedEbayCriteria.maxPrice,350);
   clock += INTERVAL; await service.runDue();
@@ -67,6 +74,7 @@ test('HTTP create, actual client filter encoding, silent baseline, restart, new 
   record = (await service.snapshot()).pings[0];
   assert.equal(record.ebayCriteria.maxPrice,250);
   assert.equal(record.inbox[0].matchedEbayCriteria.maxPrice,350);
+  assert.equal(record.inbox[0].listingEvidence.country,'JP');
   assert.equal(record.ebayBaseline,false);
   assert.equal((await service.exportData()).pings[0].ebayCriteria.maxPrice,250);
   await service.runDue();

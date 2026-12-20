@@ -37,6 +37,14 @@ anything. Use only within the application's approved API access and quota.
 The probe shares the durable budget with the server, so the two must not be
 run at the same time. The probe has not yet been run against real eBay credentials.
 
+## Inbox browsing
+
+Search retained discoveries locally by title, matched keyword, original
+request or folder. Combine folder and saved-only filters with discovery
+date sorting; show more in groups of 30. No extra eBay requests or automatic
+criteria changes occur. The discovery card shows available listing evidence
+at capture time and original search filters separately.
+
 ## Monitoring and scope
 
 - eBay is the sole selectable source; the earlier RSS implementation is retained
@@ -62,6 +70,13 @@ run at the same time. The probe has not yet been run against real eBay credentia
   the actual keyword and filters; filter settings
   survive edit, restart and data export. Condition IDs can be provided by an
   experienced user. The supported values may vary by eBay category.
+  The eBay default is Buy It Now; choosing Buy It Now + auction explicitly
+  requests both formats. An explicit buying option, condition or item country
+  must agree with returned listing-summary evidence. Missing or conflicting
+  evidence is skipped and separately counted; no extra detail calls are used.
+  Evidence is captured at discovery, not independently authenticated or
+  refreshed. Auction prices may change, and price excludes tax and shipping.
+  See [eBay's field filter documentation](https://www.developer.ebay.com/api-docs/buy/ref-buy-browse-filters.html).
 - A silent baseline on creation, criteria edits and resume prevents a flood of
   existing listings. Later scans use listing IDs and available creation
   timestamps to suppress repeats and older results. The 2,000-ID cache now

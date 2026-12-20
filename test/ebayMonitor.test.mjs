@@ -38,3 +38,48 @@ test('an unexpectedly empty advertised page cannot silently commit a baseline',a
  const client={search:async()=>({total:1,items:[]})};
  await assert.rejects(checkEbay('watch',{client}),/Incomplete eBay page/);
 });
+
+test('explicit filters reject conflicting and absent provider evidence, without additional requests',async()=>{
+ const example={title:'Card',url:'https://www.ebay.com/itm/card',price:'50',currency:'USD',buyingOptions:['FIXED_PRICE','BEST_OFFER'],conditionId:'3000',country:'JP'};
+ const variants=[
+  {},
+  {buyingOptions:['AUCTION']},
+  {buyingOptions:null},
+  {conditionId:'4000'},
+  {conditionId:'unknown'},
+  {country:'US'},
+  {country:null},
+  {price:'  '},
+  {price:'0x20'},
+  {price:'-2'},
+  {currency:'GBP'},
+  {price:'50.01'}
+ ];
+ const items=variants.map((v,i)=>({...example,...v,id:String(i)}));
+ let calls=0;
+ const client={search:async()=>{calls++;return {items,total:items.length};}};
+ const result=await checkEbay('Card',{client,criteria:{maxPrice:50,buyingOption:'FIXED_PRICE',conditionIds:[3000],country:'JP'}});
+ assert.equal(calls,1);
+ assert.equal(result.matches.length,1);
+ assert.deepEqual(result.matches[0].listingEvidence,{buyingOptions:['FIXED_PRICE','BEST_OFFER'],conditionId:3000,country:'JP'});
+ assert.equal(result.scan.filterMismatchSkipped,3);
+ assert.equal(result.scan.filterEvidenceSkipped,3);
+ assert.equal(result.scan.priceSkipped,5);
+});
+
+test('both buying formats are explicit; legacy unspecified query does not require extra evidence',async()=>{
+ const items=['FIXED_PRICE','AUCTION','CLASSIFIED_AD',null].map((option,i)=>({id:String(i),title:String(i),url:'https://www.ebay.com/itm/'+i,buyingOptions:option?[option]:null}));
+ const client={search:async()=>({items,total:items.length})};
+ const result=await checkEbay('Card',{client,criteria:{buyingOption:'ANY'}});
+ assert.deepEqual(result.matches.map(x=>x.title),['0','1']);
+ assert.equal(result.scan.filterMismatchSkipped,1);
+ assert.equal(result.scan.filterEvidenceSkipped,1);
+ assert.equal((await checkEbay('Card',{client})).matches.length,4);
+});
+
+test('minimum-only filtering rejects oversized and malformed provider prices',async()=>{
+ const items=['9'.repeat(400),{toString:'invalid'},true, '15.00'].map((price,i)=>({id:String(i),title:String(i),url:'https://www.ebay.com/itm/'+i,price,currency:'USD'}));
+ const result=await checkEbay('Card',{client:{search:async()=>({items,total:items.length})},criteria:{minPrice:10}});
+ assert.deepEqual(result.matches.map(x=>x.title),['3']);
+ assert.equal(result.scan.priceSkipped,3);
+});

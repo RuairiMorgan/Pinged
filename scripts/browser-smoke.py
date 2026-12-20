@@ -8,7 +8,7 @@ temporary = TemporaryDirectory(prefix='pinged-browser-')
 root = Path(__file__).resolve().parents[1]
 env = {**os.environ, 'PINGED_BROWSER_QA_STORE': str(Path(temporary.name) / 'state.json')}
 server = Popen(['node', '--input-type=module', '-e',
-  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; import {EbayDeferredError} from './server/ebayQuota.mjs'; const service=createPingService({store:new FilePollStore(process.env.PINGED_BROWSER_QA_STORE),ebayOnly:true,ebayConfigured:false,checker:async(_source,_keyword,options)=>{if(options.ebayCriteria.maxPrice===350)throw new EbayDeferredError('provider-rate-limit',Date.now()+3600000);return {status:'ok',matches:[],scan:{pages:1,scanned:2,totalReported:2,truncated:false,olderSkipped:2}};}}); const api=createApiServer({service}); setInterval(()=>void service.runDue().catch(()=>{}),100).unref(); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
+  "import {createApiServer} from './server/api.mjs'; import {createPingService} from './server/service.mjs'; import {FilePollStore} from './server/polling.mjs'; import {EbayDeferredError} from './server/ebayQuota.mjs'; const store=new FilePollStore(process.env.PINGED_BROWSER_QA_STORE); const service=createPingService({store,ebayOnly:true,ebayConfigured:false,checker:async(_source,_keyword,options)=>{if(options.ebayCriteria.maxPrice===350)throw new EbayDeferredError('provider-rate-limit',Date.now()+3600000);return {status:'ok',matches:[],scan:{pages:1,scanned:2,totalReported:2,truncated:false,olderSkipped:2}};}}); const samples=[['All','Mock Pikachu card','2026-12-19T10:00:00Z',false],['Watches','Mock Seiko watch','2026-12-20T10:00:00Z',true],['Collectibles','Mock Sericho slice','2026-12-18T10:00:00Z',false]]; for(const [folder,title,discoveredAt,saved] of samples){const ping=await service.create({request:'QA fixture '+title,keyword:title,sourceIds:['ebay'],folder});await service.setEnabled(ping.id,false);await store.transaction(state=>{state.pings.find(p=>p.id===ping.id).inbox=[{id:'mock-'+folder,title,link:'https://www.ebay.com/itm/123',sourceId:'ebay',summary:'50 USD',discoveredAt,saved,feedback:null,matchedKeyword:title,listingEvidence:{buyingOptions:['FIXED_PRICE'],country:'JP',conditionId:3000}},...(folder==='Collectibles'?Array.from({length:30},(_,i)=>({id:'mock-extra-'+i,title:'Mock extra '+i,link:'https://www.ebay.com/itm/123',sourceId:'ebay',summary:'10 USD',discoveredAt:'2026-12-17T10:00:00Z',saved:false,feedback:null})):[])];});} const api=createApiServer({service}); setInterval(()=>void service.runDue().catch(()=>{}),100).unref(); api.listen(0,'127.0.0.1',()=>console.log(api.address().port));"
 ], stdout=PIPE, text=True, cwd=root, env=env)
 try:
  port = int(server.stdout.readline().strip())
@@ -114,8 +114,39 @@ try:
   assert page.get_by_role('button',name='Save changes').is_disabled()
   assert not page.get_by_role('checkbox',name='I understand.',exact=False).is_checked()
   page.get_by_role('button',name='Cancel editing').click()
+  # Actual app inbox UI with explicitly seeded simulated discoveries.
+  page.set_viewport_size({'width':1280,'height':900})
+  page.get_by_role('button',name='Inbox',exact=True).click()
+  page.get_by_text('33 of 33 discoveries · showing 30',exact=True).wait_for()
+  page.get_by_role('button',name='Show more discoveries').click()
+  assert page.locator('.live-pings article.alert-card').count()==33
+  page.get_by_label('Search discoveries').fill('pikachu')
+  page.get_by_text('1 of 33 discoveries',exact=True).wait_for()
+  assert page.locator('.live-pings article.alert-card').count()==1
+  page.get_by_text('Item location: JP · Condition ID: 3000 · Buy It Now',exact=False).wait_for()
+  page.get_by_label('Search discoveries').fill('not-a-match')
+  page.get_by_text('No discoveries match these filters',exact=True).wait_for()
+  page.get_by_role('button',name='Clear filters').click()
+  page.get_by_label('Folder').select_option('All')
+  page.get_by_text('1 of 33 discoveries',exact=True).wait_for()
+  page.get_by_role('button',name='Save',exact=True).click()
+  page.get_by_role('button',name='Unsave',exact=True).wait_for()
+  page.get_by_role('button',name='Clear filters').click()
+  page.get_by_label('Saved only').check()
+  page.get_by_text('2 of 33 discoveries',exact=True).wait_for()
+  page.get_by_label('Sort by').select_option('oldest')
+  assert page.locator('.live-pings article.alert-card').first.get_by_role('heading').inner_text()=='Mock Pikachu card'
+  page.set_viewport_size({'width':390,'height':844})
+  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'inbox mobile overflow'
+  page.get_by_role('button',name='Clear filters').click()
+  page.get_by_label('Search discoveries').fill('Sericho')
+  page.get_by_text('1 of 33 discoveries',exact=True).wait_for()
+  page.reload()
+  page.get_by_role('button',name='Inbox',exact=True).click()
+  page.get_by_label('Saved only').check()
+  page.get_by_text('2 of 33 discoveries',exact=True).wait_for()
   assert not errors, errors
-  print('PASS desktop/mobile Chromium: direct filters -> save/reload draft -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation; no page errors or horizontal overflow')
+  print('PASS desktop/mobile Chromium: direct filters -> save/reload draft -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation -> inbox search, sorting, folder selection, save persistence and show more; no page errors or horizontal overflow')
   b.close()
 finally:
  server.terminate();server.wait();temporary.cleanup()
