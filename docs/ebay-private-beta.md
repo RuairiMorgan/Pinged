@@ -40,6 +40,10 @@ All credential and provider/device steps below require owner authorization.
   “1996 Pikachu PSA 10 under $350 Buy It Now from Japan”, “Sericho meteorite
   under $100”, and “Seiko automatic watch under $150”. Confirm query, currency,
   item location, price and condition controls before activating.
+- [ ] Start with the direct keyword and filters form; save a search without
+  activating it, refresh, reopen it and confirm the exact filters remain.
+  Verify no active slot was used. Try the optional sentence-to-filter helper
+  and review its proposed filters in that same setup form.
 - [ ] Review a request such as “Pikachu PSA 10 population below 100 under
   $350 including shipping to Korea.” Verify that neither population nor a
   delivered budget is inferred as a listing-price filter, destinations are not

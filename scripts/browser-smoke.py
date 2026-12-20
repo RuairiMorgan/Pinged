@@ -22,16 +22,28 @@ try:
   page.on('pageerror',lambda err:errors.append(str(err)))
   page.goto(f'http://127.0.0.1:{port}/')
   page.get_by_text('eBay API credentials are not configured',exact=False).wait_for()
-  page.get_by_text('Pinged is free.',exact=False).wait_for()
+  page.get_by_text('Free to use',exact=True).wait_for()
   page.get_by_text('0 of 3 active Pings',exact=True).wait_for()
-  page.locator('#alert-request').fill('Find 1996 Japanese Pikachu PSA 10 under $350 Buy It Now from Japan')
-  page.get_by_role('button',name='Review alert').click()
-  page.get_by_text('1996 Japanese Pikachu PSA 10', exact=True).wait_for()
-  page.get_by_role('button',name='Set up monitoring').click()
+  assert page.get_by_role('heading',name='Find it on eBay.').is_visible()
+  assert not page.locator('#alert-request').is_visible()
+  # Primary direct search: no assistant step required.
+  page.get_by_label('eBay search keywords').fill('1996 Japanese Pikachu PSA 10')
+  page.get_by_label('Maximum price (USD)').fill('350')
+  page.get_by_label('Buying option').select_option('FIXED_PRICE')
+  page.get_by_label('Item location (country code)').fill('JP')
+  page.get_by_role('button',name='More filters',exact=False).click()
+  page.get_by_label('Folder').fill('Collectibles')
+  page.get_by_label('eBay condition IDs (optional)').fill('3000')
+  page.get_by_role('button',name='Save search',exact=True).click()
+  page.get_by_text('Search saved on this device. Monitoring has not started.',exact=True).wait_for()
+  page.reload()
+  page.locator('article.alert-card').filter(has_text='1996 Japanese Pikachu PSA 10').get_by_role('button',name='Set up monitoring').click()
   assert page.get_by_label('eBay search keywords').input_value()=='1996 Japanese Pikachu PSA 10'
   assert page.get_by_label('Maximum price (USD)').input_value()=='350'
   assert page.get_by_label('Buying option').input_value()=='FIXED_PRICE'
   assert page.get_by_label('Item location (country code)').input_value()=='JP'
+  assert page.get_by_label('Folder').input_value()=='Collectibles'
+  assert page.get_by_label('eBay condition IDs (optional)').input_value()=='3000'
   page.get_by_role('button',name='Start Ping').click()
   card=page.locator('.live-pings .alert-card').first
   card.get_by_text('Up to 350 USD',exact=False).wait_for()
@@ -69,6 +81,7 @@ try:
   card.get_by_role('button',name='Pause').wait_for()
   page.set_viewport_size({'width':390,'height':844})
   page.evaluate('window.scrollTo(0,0)')
+  page.get_by_role('button',name='Describe a search instead',exact=False).click()
   page.locator('#alert-request').fill('Find Sericho meteorite under $100')
   page.get_by_role('button',name='Review alert').click()
   page.get_by_role('button',name='Save draft').wait_for()
@@ -102,7 +115,7 @@ try:
   assert not page.get_by_role('checkbox',name='I understand.',exact=False).is_checked()
   page.get_by_role('button',name='Cancel editing').click()
   assert not errors, errors
-  print('PASS desktop/mobile Chromium: natural request -> reviewed filters -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation; no page errors or horizontal overflow')
+  print('PASS desktop/mobile Chromium: direct filters -> save/reload draft -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation; no page errors or horizontal overflow')
   b.close()
 finally:
  server.terminate();server.wait();temporary.cleanup()

@@ -1,3 +1,7 @@
+import { normalizeEbayCriteria } from './ebayCriteria.js';
+import { reviewRequirements } from './searchReview.js';
+import { SOURCE_CATALOG } from './searchPlanner.js';
+
 // Pure draft helpers: no saved alert is considered actively monitored.
 export const STORAGE_KEY = "pinged.alerts.v2";
 export const LEGACY_STORAGE_KEY = "pinged.alerts.v1";
@@ -52,5 +56,26 @@ export function createDraft(plan, selectedIds, previous = null, now = new Date()
     createdAt: previous?.createdAt || now,
     updatedAt: now,
     status: "draft"
+  };
+}
+
+
+// Manually entered filters are the source of truth for a search-first draft.
+// They must not be interpreted again by the natural-language planner.
+export function createSearchDraft(input, previous = null, now = new Date().toISOString()) {
+  const keyword = typeof input?.keyword === 'string' ? input.keyword.trim() : '';
+  if (!keyword || keyword.length > 100) throw new Error('Enter search keywords (up to 100 characters).');
+  const request = typeof input.request === 'string' && input.request.trim() ? input.request.trim() : keyword;
+  if (request.length > 1000) throw new Error('The original request must be at most 1,000 characters.');
+  const folder = typeof input.folder === 'string' ? input.folder.trim() : '';
+  if (folder.length > 60) throw new Error('Folder must be at most 60 characters.');
+  return {
+    id: previous?.id || crypto.randomUUID(),
+    request, keyword, category: previous?.category || 'general',
+    criteria: {}, ebayCriteria: normalizeEbayCriteria(input.ebayCriteria),
+    folder: folder || 'Discoveries', manualSearch: true,
+    requiresPriceReview: false, unverifiedRequirements: reviewRequirements(request, keyword),
+    sources: [SOURCE_CATALOG.ebay], createdAt: previous?.createdAt || now,
+    updatedAt: now, status: 'draft'
   };
 }

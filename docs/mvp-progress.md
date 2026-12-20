@@ -374,3 +374,31 @@ price, grade and authenticity remain unverified.
 
 Next: verify CI and improve evidence-based local filtering of explicit
 provider fields, then inbox navigation and private-beta operational readiness.
+
+### 2026-12-20 — Search-first interface (owner design A)
+
+Started from verified branch head `7791d46e` (57 matching blob hashes;
+CI run 50569447318 passed). Home now opens directly into a search card:
+eBay keywords, marketplace, buying option, min/max listing price, item
+location and notification delivery, with optional condition IDs, folder
+and original request under More filters. Start Ping explicitly activates
+monitoring; Save search keeps exact editable criteria locally, without
+using an active slot. Reopening a manual draft preserves the entered
+keyword and normalized filters, while the optional natural-language helper
+continues to propose a reviewed search. The server and browser derive
+recognized unsupported-requirement notices from both original request and
+actual search keywords; manually entered keywords cannot bypass review.
+No paid features; the three-active-Ping beta capacity remains provisional.
+
+**Verification:** locked npm install, all 113 Node tests, Vite production
+build, Chromium desktop/mobile smoke and diff check passed. The smoke test
+starts with direct filters, saves/reopens them after refresh, creates and
+edits a Ping, exercises rate-limit and successful coverage status, pause/
+resume, draft creation and acknowledgment of complex collector requests.
+The browser test uses simulated provider data; actual eBay authorization,
+live discoveries and device delivery remain unverified. No public deployment,
+credential changes, referral activation or spending; original/V30 unchanged.
+
+Next: improve inbox search/sort and listing evidence matching; prepare
+authorized provider and device acceptance, then evaluate affordable hosted
+private beta infrastructure without compromising free access.

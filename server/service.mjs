@@ -4,7 +4,7 @@ import { checkFeed } from './monitor.mjs';
 import { createPushDelivery } from './push.mjs';
 import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
 import { EbayDeferredError } from './ebayQuota.mjs';
-import { reviewSearchRequest } from '../src/searchReview.js';
+import { reviewRequirements } from '../src/searchReview.js';
 
 const INTERVAL = 15 * 60_000;
 const MAX_INTERVAL = 24 * 60 * 60_000;
@@ -47,7 +47,7 @@ export function createPingService({ store, checker = checkFeed, now = Date.now, 
   let running = null;
   const inFlight = new Map();
   const eligible = ping => !ebayOnly || (ping.sourceIds.length === 1 && ping.sourceIds[0] === 'ebay');
-  const unverified = ping => ping.sourceIds.includes('ebay') ? reviewSearchRequest(ping.request).unverifiedRequirements : [];
+  const unverified = ping => ping.sourceIds.includes('ebay') ? reviewRequirements(ping.request, ping.keyword) : [];
   const needsReview = ping => {
     const codes = unverified(ping);
     return codes.length > 0 && JSON.stringify(ping.unverifiedRequirements || []) !== JSON.stringify(codes);

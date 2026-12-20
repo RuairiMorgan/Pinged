@@ -39,3 +39,27 @@ test("source readiness never implies a live connection", () => {
   assert.match(sourceReadiness({ mode: "rss" }), /not connected/);
   assert.equal(sourceReadiness({ mode: "integration-required" }), "Integration required");
 });
+
+test('search-first drafts preserve actual manually chosen filters and folder across edits', async () => {
+  const { createSearchDraft } = await import('../src/alertDrafts.js');
+  const input = { request: 'Find Pikachu under $350', keyword: 'Pikachu PSA 10', ebayCriteria: { maxPrice: 275, country: 'JP', buyingOption: 'FIXED_PRICE', conditionIds: [4000, 3000] }, folder: 'Cards' };
+  const first = createSearchDraft(input);
+  assert.equal(first.manualSearch, true);
+  assert.equal(first.status, 'draft');
+  assert.equal(first.ebayCriteria.maxPrice, 275);
+  assert.deepEqual(first.ebayCriteria.conditionIds, [3000, 4000]);
+  const updated = createSearchDraft({ ...input, ebayCriteria: { ...input.ebayCriteria, maxPrice: 300 } }, first);
+  assert.equal(updated.id, first.id);
+  assert.equal(updated.folder, 'Cards');
+  assert.equal(updated.ebayCriteria.maxPrice, 300);
+  assert.equal(normalizeAlerts(JSON.parse(JSON.stringify([updated])))[0].manualSearch, true);
+  assert.throws(() => createSearchDraft({ keyword: '  ' }), /keywords/);
+  assert.throws(() => createSearchDraft({ keyword: 'watch', ebayCriteria: { minPrice: 100, maxPrice: 10 } }), /Minimum/);
+});
+
+test('manual draft flags unsupported requirements in keyword even when request is different', async () => {
+  const { createSearchDraft } = await import('../src/alertDrafts.js');
+  const draft = createSearchDraft({ request: 'Rare cards', keyword: 'PSA 10 Pikachu pop below 100', ebayCriteria: {} });
+  assert.deepEqual(draft.unverifiedRequirements, ['population']);
+  assert.equal(draft.keyword, 'PSA 10 Pikachu pop below 100');
+});

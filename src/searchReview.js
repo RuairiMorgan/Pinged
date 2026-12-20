@@ -42,3 +42,10 @@ export function reviewSearchRequest(request) {
 export function unverifiedMessages(requirements = []) {
   return requirements.filter(code => Object.hasOwn(UNVERIFIED_REQUIREMENTS, code)).map(code => UNVERIFIED_REQUIREMENTS[code]);
 }
+
+
+// A manual keyword can contain requirements as well as the original request.
+// Review both, so changing an explicit keyword cannot bypass acknowledgement.
+export function reviewRequirements(...texts) {
+  return [...new Set(texts.flatMap(text => reviewSearchRequest(text).unverifiedRequirements))].sort();
+}

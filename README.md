@@ -1,6 +1,7 @@
 # Pinged — eBay-only V1
 
-Pinged turns a shopping request into an explicit eBay search, checks for newly
+Pinged starts with an editable eBay search (or optionally turns a shopping
+request into proposed filters), checks for newly
 listed matches and collects discoveries in an inbox. This branch is a **local,
 single-process development preview**, not a public or multi-user production
 deployment. Original branches retain the broader concept.
@@ -51,9 +52,14 @@ run at the same time. The probe has not yet been run against real eBay credentia
   rule-based and incomplete; review the keyword and marketplace. The server
   requires explicit acknowledgment before activation or edit, and earlier
   unreviewed Pings containing recognized limitations pause before checking.
-  Saved ideas are reparsed on setup. New discoveries retain the original
+  Natural-language saved ideas are reparsed on setup; explicitly saved manual
+  searches reopen with their exact filters. New discoveries retain the original
   request and limitation codes at the time of discovery.
-- The user reviews and confirms the actual keyword and filters; filter settings
+- The home screen puts keyword, marketplace, buying option, min/max listing
+  price, item location and delivery first. Save search stores editable filters
+  in the current browser account namespace, without consuming an active slot.
+  Start Ping explicitly activates monitoring. The user reviews and confirms
+  the actual keyword and filters; filter settings
   survive edit, restart and data export. Condition IDs can be provided by an
   experienced user. The supported values may vary by eBay category.
 - A silent baseline on creation, criteria edits and resume prevents a flood of

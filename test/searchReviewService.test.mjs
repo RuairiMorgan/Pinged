@@ -76,3 +76,11 @@ test('new discoveries preserve original request and unverified requirements afte
   assert.deepEqual(state.pings[0].inbox[0].matchedUnverifiedRequirements,['population','shipping']);
   assert.equal(state.pings[0].inbox[0].matchedRequest,request);
 });
+
+test('manual keyword requirements cannot bypass server review using an unrelated descriptive request',async()=>{
+  const service=createPingService({store:storeFor({}),ebayOnly:true});
+  const body={request:'Rare cards',keyword:'Pikachu PSA 10 pop below 100',sourceIds:['ebay']};
+  await assert.rejects(service.create(body),/unverified requirements/);
+  const ping=await service.create({...body,acknowledgeUnverified:true});
+  assert.deepEqual(ping.unverifiedRequirements,['population']);
+});
