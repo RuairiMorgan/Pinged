@@ -1,4 +1,31 @@
 // Server-side eBay Browse API adapter. No credentials or tokens reach the browser.
+// Bound the decompressed response, not just its (possibly compressed) wire size.
+// Neither error messages nor logs include response bodies or authorization data.
+const MAX_TOKEN_BYTES = 64 * 1024;
+const MAX_BROWSE_BYTES = 4 * 1024 * 1024;
+async function readBoundedJson(response, maxBytes) {
+  if (!response.body) throw new Error('Missing eBay response body');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    const length = response.headers.get('content-length');
+    if (length && /^\d+$/.test(length) && Number(length) > maxBytes) throw new Error('eBay response too large');
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw new Error('eBay response too large');
+      chunks.push(value);
+    }
+    try {
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
+    } catch { throw new Error('Invalid eBay JSON response'); }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally { reader.releaseLock(); }
+}
 export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now = Date.now, quota} = {}) {
   let token, expires = 0, pending;
   async function request(url, options) {
@@ -21,8 +48,8 @@ export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now
         body: new URLSearchParams({grant_type:'client_credentials',scope:'https://api.ebay.com/oauth/api_scope'})
       });
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error('eBay OAuth HTTP ' + response.status); }
-      const data = await response.json();
-      if (typeof data.access_token !== 'string' || !data.access_token.trim() || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new Error('Invalid eBay token response');
+      const data = await readBoundedJson(response, MAX_TOKEN_BYTES);
+      if (!data || typeof data.access_token !== 'string' || !data.access_token.trim() || data.access_token.length > 16_384 || /[\r\n]/.test(data.access_token) || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new Error('Invalid eBay token response');
       token = data.access_token; expires = now() + Math.max(0,data.expires_in - 60)*1000;
       return token;
     })().finally(() => {pending = undefined;});
@@ -64,12 +91,13 @@ export function createEbayClient({clientId, clientSecret, fetchImpl = fetch, now
       response=await searchWith(await accessToken());
     }
     if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error('eBay Browse HTTP '+response.status); }
-    const data = await response.json();
+    const data = await readBoundedJson(response, MAX_BROWSE_BYTES);
     if (!data || typeof data !== 'object' || Array.isArray(data) ||
       (data.itemSummaries === undefined ? data.total !== 0 : !Array.isArray(data.itemSummaries)) ||
       (data.total !== undefined && (!Number.isSafeInteger(data.total) || data.total < 0))) throw new Error('Invalid eBay search response');
-    if (data.itemSummaries?.length > limit) throw new Error('Invalid eBay page size');
-    if (data.itemSummaries?.some(x => !x || typeof x.itemId !== 'string' || !x.itemId.length || typeof x.title !== 'string' || !x.title.trim())) throw new Error('Incomplete eBay result');
+    if (data.itemSummaries?.length > limit || (data.total === 0 && data.itemSummaries?.length)) throw new Error('Invalid eBay page size');
+    if (Number.isSafeInteger(data.total) && (data.itemSummaries?.length ?? 0) < Math.min(limit, Math.max(0, data.total - offset))) throw new Error('Incomplete eBay result page');
+    if (data.itemSummaries?.some(x => !x || typeof x.itemId !== 'string' || !x.itemId.length || x.itemId.length > 512 || typeof x.title !== 'string' || !x.title.trim() || x.title.length > 1000)) throw new Error('Incomplete eBay result');
     if (Array.isArray(data.errors) && data.errors.length) throw new Error('Invalid eBay search response');
     return {items:(data.itemSummaries ?? []).map(x=>({id:x.itemId,title:x.title,price:x.price?.value??null,currency:x.price?.currency??null,url:x.itemWebUrl??null,image:x.image?.imageUrl??null,listedAt:x.itemCreationDate??null,marketplace, buyingOptions:Array.isArray(x.buyingOptions)?x.buyingOptions:null, conditionId:x.conditionId??null, country:x.itemLocation?.country??null})),total:Number.isFinite(data.total)?data.total:null};
   }};

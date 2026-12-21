@@ -35,7 +35,23 @@ This requests an OAuth token and one search page, reports only the count/status,
 and fails on errors. It does not create a Ping, send a notification, or buy
 anything. Use only within the application's approved API access and quota.
 The probe shares the durable budget with the server, so the two must not be
-run at the same time. The probe has not yet been run against real eBay credentials.
+run at the same time. Both commands now acquire an exclusive writer lock in
+the local data directory before opening stores or making requests. The probe
+has not yet been run against real eBay credentials.
+
+### Recovering a local writer lock
+
+Run both commands from the same project directory. If the app says the data
+is locked, stop the existing server/probe and wait for it to exit. A clean
+exit removes `data/.pinged-writer.lock`; an abrupt crash may leave it behind.
+The file contains only the process ID, operation and start time. Before
+manually removing **only that lock file**, confirm that the recorded process
+and any other server/probe using that data directory are completely stopped
+(a PID may have been reused). Never delete the quota ledger or other data to
+clear a lock, and never remove a lock while a writer is active. If unsure,
+leave it intact. The lock guards these local CLI commands sharing this
+directory, not separate copies of the project, other concurrent writers,
+network storage or multiple hosts.
 
 ## Inbox browsing
 
@@ -102,6 +118,14 @@ at capture time and original search filters separately.
   `PINGED_EBAY_MINUTE_BUDGET` only after checking the authorized app's limits.
   HTTP 429/503 applies a shared, durable cooldown honoring valid Retry-After;
   otherwise a five-minute fallback is used. No partial scan is committed.
+  A page shorter than its reported remaining total is treated as incomplete,
+  including a short first or final page. OAuth responses are limited to 64 KiB
+  and Browse responses to 4 MiB of decoded bytes; malformed JSON/UTF-8 and
+  oversized responses fail checks rather than creating an empty baseline.
+  These conservative local limits are subject to validation with real Browse
+  responses. Listing dates must be unambiguous calendar timestamps with a
+  timezone. For unpriced searches, invalid or missing price/currency pairs
+  are shown as unavailable rather than as a purported price.
   Check deferrals and the next eligible check are displayed in the dashboard.
   After confirming authorized provider terms, the operator may set
   `PINGED_EBAY_SHARE_SCANS=1` (off by default). Identical keyword and

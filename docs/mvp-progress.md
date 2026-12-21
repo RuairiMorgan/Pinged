@@ -437,3 +437,47 @@ verification, actual newer listing discovery and device acceptance.
 
 Next: strengthen deployment readiness and precise matching, evaluate real
 API access with the owner, and review accessibility/operational safeguards.
+
+### 2026-12-21 — Local writer safety and resilient Browse response handling
+
+Started from verified branch head `d8f31175`: all 59 local tracked files
+matched the GitHub tree blob hashes, and preceding CI run 50571298010 passed.
+The local server and authorized live probe now acquire the same exclusive
+`data/.pinged-writer.lock` before accessing their shared durable state or
+making requests. Ownership lasts until process exit. A second writer fails
+closed; abrupt process termination leaves a lock requiring manual,
+verified stopped-process recovery. The quota ledger and discoveries are not
+reset; lock replacement is guarded. This protects supported CLI entrypoints
+using the same local data directory, not arbitrary writers, separate
+directories, distributed jobs, or multiple hosts.
+
+Bounded eBay JSON reads to 64 KiB for OAuth and 4 MiB for Browse, counting
+actual decoded bytes and cancelling oversized streams. Invalid UTF-8/JSON,
+oversized required listing fields and an unexpectedly short page (including
+a nonempty terminal page) fail the check rather than setting a silent
+baseline. Listing creation times must be unambiguous calendar timestamps
+with timezone evidence, normalized to UTC. Unbounded searches retain
+otherwise valid matches but omit malformed or missing price/currency pairs
+and label them unavailable at discovery. No additional provider requests.
+The conservative limits and strict pagination must still be verified with
+real eBay responses; changing listing totals may cause safe deferrals/errors
+rather than partial success.
+
+**Verification:** all 132 Node tests passed, Vite production build passed,
+and diff check passed. New tests exercise concurrent command refusal before
+network access, normal exit and crash lock behavior, quota preservation,
+replacement lock safety, malformed/oversized provider data, incomplete
+terminal pages, date/price evidence, and actual adapter -> failed baseline
+-> recovered baseline -> later discovery using simulated provider responses.
+An offline fresh npm install could not retrieve a missing cached package;
+reused the prior installed dependency tree (79 installed package lock
+entries verified to match version and integrity metadata; npm ls passed).
+The latest browser rerun could not launch because the Chromium executable
+is absent in this environment; the preceding checkpoint's desktop/mobile
+smoke result remains the last valid browser evidence. No real keys, live
+eBay requests, device notifications, hosting, paid services or deployment.
+Original branches and V30 remain unchanged.
+
+Next: rerun CI and Chromium on this revision; arrange owner-authorized live
+Browse probe, real new-listing acceptance and optional device push, then
+plan production persistence/authentication and private hosting.

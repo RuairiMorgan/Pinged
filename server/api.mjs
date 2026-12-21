@@ -10,6 +10,7 @@ import { createEbayQuota } from './ebayQuota.mjs';
 import { createEbayClient } from './ebayClient.mjs';
 import { createEbayScanPool } from './ebayMonitor.mjs';
 import { checkFeed } from './monitor.mjs';
+import { acquireLocalDataLock, LocalDataLockedError } from './localDataLock.mjs';
 
 const json = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value)); };
 async function body(req) {
@@ -80,6 +81,13 @@ export function createApiServer({ service, accounts, dist = resolve('dist'), all
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // Lock the shared data directory before opening stores, binding the server
+  // or scheduling any provider requests. The separate live probe uses it too.
+  try { acquireLocalDataLock(resolve('data'), 'server'); }
+  catch (error) {
+    console.error(error instanceof LocalDataLockedError ? error.message : 'Could not lock the local Pinged data directory.');
+    process.exit(1);
+  }
   const pushConfig = process.env.PINGED_VAPID_PUBLIC_KEY && process.env.PINGED_VAPID_PRIVATE_KEY && process.env.PINGED_VAPID_SUBJECT ? { publicKey: process.env.PINGED_VAPID_PUBLIC_KEY, privateKey: process.env.PINGED_VAPID_PRIVATE_KEY, subject: process.env.PINGED_VAPID_SUBJECT } : undefined;
   // These limits are operator safety budgets, not the provider's quota. One
   // process and one persisted ledger cover all local account workspaces.

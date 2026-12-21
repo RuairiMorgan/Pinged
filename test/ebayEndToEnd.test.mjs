@@ -110,3 +110,36 @@ test('filter changes invalidate an in-flight eBay check', async () => {
   assert.deepEqual(state.pings[0].checks,{});
   assert.equal(state.pings[0].ebayBaseline,false);
 });
+
+test('real Browse adapter rejects an incomplete first scan, then baselines only after a complete response', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'pinged-ebay-incomplete-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let clock = Date.parse('2026-12-18T08:00:00Z');
+  let phase = 'incomplete';
+  const existing = item('existing',100,'2026-12-17T08:00:00Z');
+  const ebayClient=createEbayClient({clientId:'mock-id',clientSecret:'mock-secret',now:()=>clock,fetchImpl:async url=>{
+    if(String(url).includes('/oauth2/token')) return response({access_token:'mock',expires_in:7200});
+    const items=phase==='new'?[item('new',200,new Date(clock-1000).toISOString()),existing]:[existing];
+    return response({total:phase==='incomplete'?2:items.length,itemSummaries:items});
+  }});
+  const store = new FilePollStore(join(directory,'state.json'));
+  const service=createPingService({store,now:()=>clock,ebayOnly:true,checker:(id,key,options)=>checkFeed(id,key,{...options,ebayClient,now:()=>new Date(clock)})});
+  await service.create(input);
+  await service.runDue();
+  let record=(await store.read()).pings[0];
+  assert.equal(Boolean(record.ebayBaseline),false);
+  assert.equal(record.checks.ebay.status,'error');
+  assert.deepEqual(record.seen,[]);
+  assert.deepEqual(record.inbox,[]);
+  clock=record.nextDueAt;
+  phase='baseline';
+  await service.runDue();
+  record=(await store.read()).pings[0];
+  assert.equal(record.ebayBaseline,true);
+  assert.equal(record.checks.ebay.status,'ok');
+  assert.deepEqual(record.inbox,[]);
+  clock=record.nextDueAt;
+  phase='new';
+  await service.runDue();
+  assert.deepEqual((await store.read()).pings[0].inbox.map(x=>x.title),['Pikachu PSA 10 new']);
+});

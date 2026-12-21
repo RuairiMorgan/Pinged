@@ -10,6 +10,10 @@ All credential and provider/device steps below require owner authorization.
 - [ ] `npm ci && npm test && npm run build` succeed.
 - [ ] Run `python scripts/browser-smoke.py` with Python Playwright and Chromium.
 - [ ] Keep original branches and the deployed V30 site unchanged.
+- [ ] Confirm one local server/probe owns the data directory at a time. A
+  concurrent command must fail before touching quota or making any request.
+  Review the crash-recovery instructions; do not remove a live writer lock
+  or quota ledger.
 
 ## Gate 2 — Real eBay access (not yet verified)
 
@@ -30,6 +34,10 @@ All credential and provider/device steps below require owner authorization.
 - [ ] With the app stopped, run `npm run verify:ebay -- "Pikachu PSA 10"`.
   It should report an authenticated single-page result, not necessarily a
   nonzero count. Record status/count only; no private credentials or tokens.
+- [ ] Confirm actual Browse response size, pagination completeness and date
+  format with authorized queries. A malformed, oversized or incomplete
+  response must fail the check, not establish a baseline. Investigate
+  legitimate incompatibilities before adjusting conservative local bounds.
 - [ ] If 401/403, resolve key or access permissions; if deferred, wait until
   the recorded retry time. Do not bypass quotas or resort to scraping.
 

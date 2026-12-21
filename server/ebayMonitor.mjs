@@ -29,6 +29,16 @@ function checkEvidence(filters, evidence) {
   if (checks.some(([, present]) => !present)) return 'missing';
   return 'match';
 }
+// Require an unambiguous calendar date and explicit timezone. Date.parse
+// alone accepts ambiguous inputs (including coercions and impossible dates).
+function listingTimestamp(value) {
+  if (typeof value !== 'string' || value.length > 64) return NaN;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) return NaN;
+  const [, year, month, day] = match.map(Number);
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return NaN;
+  return Date.parse(value);
+}
 const DOMAINS = new Set(['www.ebay.com', 'www.ebay.co.uk', 'www.ebay.de', 'www.ebay.com.au', 'www.ebay.ca', 'www.ebay.ie']);
 
 // Only complete, bounded public Browse results can be reused. The pool is
@@ -48,7 +58,9 @@ async function fetchScan(client, keyword, filters, now) {
     pages++;
     items.push(...response.items);
     const hasMore = total !== null ? offset + PAGE_SIZE < total : response.items.length === PAGE_SIZE;
-    if ((hasMore && response.items.length < PAGE_SIZE) || (!response.items.length && total !== null && total > offset)) throw new Error('Incomplete eBay page');
+    // A nonempty but short terminal page is incomplete too if the reported
+    // total advertises additional results. Never silently baseline it.
+    if (total !== null && response.items.length < Math.min(PAGE_SIZE, Math.max(0, total - offset))) throw new Error('Incomplete eBay page');
     if (!hasMore) break;
     if (page === MAX_PAGES - 1) truncated = true;
   }
@@ -123,18 +135,21 @@ export async function checkEbay(keyword, { seen = new Set(), client, scanPool, n
     batch.add(id);
     // Timestamped listings that predate activation cannot become "new" simply
     // because they move into the first result pages after the baseline.
-    const listedAt = Date.parse(item.listedAt);
+    const listedAt = listingTimestamp(item.listedAt);
     if (Number.isFinite(cutoff)) {
       // Without a creation timestamp there is no evidence an unseen listing is
       // new rather than an older listing moved into the bounded scan.
       if (!Number.isFinite(listedAt) || listedAt > startedAt) { undatedSkipped++; continue; }
       if (listedAt <= cutoff) { olderSkipped++; continue; }
     }
+    // Missing or malformed prices are never displayed as a valid price, even
+    // when the user has not requested a price bound.
+    const price = typeof item.price === 'number' ? item.price :
+      typeof item.price === 'string' && item.price.length <= 32 && /^\d+(?:\.\d+)?$/.test(item.price) ? Number(item.price) : NaN;
+    const validPrice = Number.isFinite(price) && price >= 0 && typeof item.currency === 'string' && /^[A-Z]{3}$/.test(item.currency);
     // Defense in depth: don't deliver a price outside the confirmed range.
     if (filters.minPrice !== undefined || filters.maxPrice !== undefined) {
-      const price = typeof item.price === 'number' ? item.price :
-        typeof item.price === 'string' && /^\d+(?:\.\d+)?$/.test(item.price) ? Number(item.price) : NaN;
-      if (!Number.isFinite(price) || price < 0 || item.currency !== filters.currency ||
+      if (!validPrice || item.currency !== filters.currency ||
         (filters.minPrice !== undefined && price < filters.minPrice) ||
         (filters.maxPrice !== undefined && price > filters.maxPrice)) { priceSkipped++; continue; }
     }
@@ -142,7 +157,7 @@ export async function checkEbay(keyword, { seen = new Set(), client, scanPool, n
     const verified = checkEvidence(filters, evidence);
     if (verified === 'mismatch') { filterMismatchSkipped++; continue; }
     if (verified === 'missing') { filterEvidenceSkipped++; continue; }
-    matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: item.price == null ? '' : String(item.price) + ' ' + (item.currency ?? ''), published: item.listedAt, price: item.price, currency: item.currency, listingEvidence: evidence });
+    matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: validPrice ? String(item.price) + ' ' + item.currency : '', published: Number.isFinite(listedAt) ? new Date(listedAt).toISOString() : null, price: validPrice ? item.price : null, currency: validPrice ? item.currency : null, listingEvidence: evidence });
   }
   return { sourceId: 'ebay', checkedAt: now().toISOString(), status: 'ok', totalEntries: total ?? scanned, matches, truncated, undatedSkipped,
     scan: { pages, scanned, totalReported: total, truncated, undatedSkipped, duplicateSkipped, olderSkipped, unsafeSkipped, priceSkipped, filterMismatchSkipped, filterEvidenceSkipped } };
