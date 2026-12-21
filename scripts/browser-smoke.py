@@ -34,6 +34,8 @@ try:
   page.get_by_role('button',name='More filters',exact=False).click()
   page.get_by_label('Folder').fill('Collectibles')
   page.get_by_label('eBay condition IDs (optional)').fill('3000')
+  page.get_by_label('Title must include (optional)').fill('PSA 10, 1996')
+  page.get_by_label('Title must exclude (optional)').fill('proxy, reprint')
   page.get_by_role('button',name='Save search',exact=True).click()
   page.get_by_text('Search saved on this device. Monitoring has not started.',exact=True).wait_for()
   page.reload()
@@ -44,9 +46,12 @@ try:
   assert page.get_by_label('Item location (country code)').input_value()=='JP'
   assert page.get_by_label('Folder').input_value()=='Collectibles'
   assert page.get_by_label('eBay condition IDs (optional)').input_value()=='3000'
+  assert page.get_by_label('Title must include (optional)').input_value()=='1996, psa 10'
+  assert page.get_by_label('Title must exclude (optional)').input_value()=='proxy, reprint'
   page.get_by_role('button',name='Start Ping').click()
   card=page.locator('.live-pings .alert-card').first
   card.get_by_text('Up to 350 USD',exact=False).wait_for()
+  card.get_by_text('Title requires: 1996, psa 10',exact=False).wait_for()
   page.get_by_text('1 of 3 active Pings',exact=True).wait_for()
   # The fixture never calls eBay; it emits a controlled simulated 429.
   for _ in range(80):
@@ -61,8 +66,10 @@ try:
   card.get_by_role('button',name='Edit').click()
   assert page.get_by_label('Maximum price (USD)').input_value()=='350'
   page.get_by_label('Maximum price (USD)').fill('250')
+  page.get_by_label('Title must exclude (optional)').fill('proxy, replica')
   page.get_by_role('button',name='Save changes').click()
   card.get_by_text('Up to 250 USD',exact=False).wait_for()
+  card.get_by_text('Title excludes: proxy, replica',exact=False).wait_for()
   for _ in range(80):
    state = json.loads(Path(env['PINGED_BROWSER_QA_STORE']).read_text())
    if state['pings'][0].get('checks', {}).get('ebay', {}).get('lastSuccessfulScan'):
@@ -81,6 +88,10 @@ try:
   card.get_by_role('button',name='Pause').wait_for()
   page.set_viewport_size({'width':390,'height':844})
   page.evaluate('window.scrollTo(0,0)')
+  page.get_by_role('button',name='More filters',exact=False).click()
+  assert page.get_by_label('Title must include (optional)').is_visible()
+  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'title filters mobile overflow'
+  page.get_by_role('button',name='More filters',exact=False).click()
   page.get_by_role('button',name='Describe a search instead',exact=False).click()
   page.locator('#alert-request').fill('Find Sericho meteorite under $100')
   page.get_by_role('button',name='Review alert').click()
@@ -146,7 +157,7 @@ try:
   page.get_by_label('Saved only').check()
   page.get_by_text('2 of 33 discoveries',exact=True).wait_for()
   assert not errors, errors
-  print('PASS desktop/mobile Chromium: direct filters -> save/reload draft -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation -> inbox search, sorting, folder selection, save persistence and show more; no page errors or horizontal overflow')
+  print('PASS desktop/mobile Chromium: direct and title filters -> save/reload draft -> create -> edit -> reload -> simulated rate-limit status -> successful scan coverage -> pause/resume -> save draft -> complex collector review and confirmation -> inbox search, sorting, folder selection, save persistence and show more; no page errors or horizontal overflow')
   b.close()
 finally:
  server.terminate();server.wait();temporary.cleanup()

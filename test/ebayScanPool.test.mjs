@@ -145,3 +145,29 @@ test('shared complete scans use one OAuth token and one quota reservation per Br
   assert.equal(browse,2);
   assert.equal(state.ebayQuota.requests.length,3);
 });
+
+test('different private title rules reuse one provider scan but never share private filtering', async () => {
+  const requests=[];
+  const items=[
+    {...item('genuine'),title:'1996 Pikachu PSA-10'},
+    {...item('proxy'),title:'1996 Pikachu PSA 10 proxy'},
+    {...item('other'),title:'1996 Pikachu PSA 9'}
+  ];
+  const client={search:async options=>{requests.push(options);return {items,total:items.length};}};
+  const scanPool=createEbayScanPool({client,now:()=>at});
+  const options={scanPool,now:()=>new Date(at)};
+  const [a,b]=await Promise.all([
+    checkEbay('Pikachu',{...options,criteria:{titleIncludes:['PSA 10'],titleExcludes:['proxy']}}),
+    checkEbay('Pikachu',{...options,criteria:{titleIncludes:['PSA 9']}})
+  ]);
+  assert.equal(requests.length,1);
+  assert.equal('titleIncludes' in requests[0],false);
+  assert.equal('titleExcludes' in requests[0],false);
+  assert.deepEqual(a.matches.map(x=>x.title),['1996 Pikachu PSA-10']);
+  assert.deepEqual(b.matches.map(x=>x.title),['1996 Pikachu PSA 9']);
+  assert.equal(a.scan.titleSkipped,2);
+  assert.equal(b.scan.titleSkipped,2);
+  // Unpooled searches also never transmit private title rules.
+  await checkEbay('Pikachu',{client,now:()=>new Date(at),criteria:{titleExcludes:['proxy']}});
+  assert.deepEqual(requests[1],requests[0]);
+});

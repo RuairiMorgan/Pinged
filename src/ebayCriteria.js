@@ -8,6 +8,34 @@ export const MARKETPLACES = Object.freeze({
   EBAY_CA: { name: 'Canada', currency: 'CAD' },
   EBAY_IE: { name: 'Ireland', currency: 'EUR' }
 });
+// Title phrases are literal, local rules, not provider query syntax. Matching
+// uses contiguous Unicode letter/number/mark tokens, ignoring punctuation
+// and case; no fuzzy matches, stemming, or inferred product attributes.
+function titleWords(value) {
+  return value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu)?.join(' ') || '';
+}
+function containsPhrase(words, phrase) {
+  return (' ' + words + ' ').includes(' ' + phrase + ' ');
+}
+function normalizeTitlePhrases(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 8 || Array.from(value).some(phrase => typeof phrase !== 'string' || phrase.length > 80)) {
+    throw new Error('Use up to eight title phrases, each at most 80 characters.');
+  }
+  const normalized = value.map(titleWords);
+  if (normalized.some(phrase => !phrase || phrase.length > 80 || !/[\p{L}\p{N}]/u.test(phrase))) throw new Error('Each title phrase must contain words or numbers (up to 80 characters).');
+  return [...new Set(normalized)].sort();
+}
+
+export function matchesTitlePhrases(title, { titleIncludes = [], titleExcludes = [] } = {}) {
+  if (!titleIncludes.length && !titleExcludes.length) return true;
+  if (typeof title !== 'string') return false;
+  const words = titleWords(title);
+  if (!words) return false;
+  return titleIncludes.every(phrase => containsPhrase(words, phrase)) &&
+    !titleExcludes.some(phrase => containsPhrase(words, phrase));
+}
+
 export function normalizeEbayCriteria(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid eBay search filters.');
   const marketplace = input.marketplace ?? 'EBAY_US';
@@ -34,7 +62,21 @@ export function normalizeEbayCriteria(input = {}) {
       input.conditionIds.some(id => !Number.isInteger(id) || id < 1 || id > 999999)) throw new Error('Enter valid eBay condition IDs.');
     result.conditionIds = [...new Set(input.conditionIds)].sort((a, b) => a - b);
   }
+  const titleIncludes = normalizeTitlePhrases(input.titleIncludes);
+  const titleExcludes = normalizeTitlePhrases(input.titleExcludes);
+  if (titleIncludes.some(required => titleExcludes.some(excluded => containsPhrase(required, excluded)))) {
+    throw new Error('A required title phrase contains an excluded phrase. Review your title filters.');
+  }
+  if (titleIncludes.length) result.titleIncludes = titleIncludes;
+  if (titleExcludes.length) result.titleExcludes = titleExcludes;
   return result;
+}
+
+// The optional scan pool contains only public provider queries/results,
+// never a user's private local title rule. Apply those rules per Ping.
+export function providerEbayCriteria(criteria) {
+  const { titleIncludes, titleExcludes, ...provider } = normalizeEbayCriteria(criteria);
+  return provider;
 }
 
 export function describeEbayCriteria(criteria = {}) {
@@ -45,5 +87,7 @@ export function describeEbayCriteria(criteria = {}) {
   parts.push(c.buyingOption === 'AUCTION' ? 'Auction' : c.buyingOption === 'FIXED_PRICE' ? 'Buy It Now' : c.buyingOption === 'ANY' ? 'Buy It Now + auction' : 'Buy It Now (eBay default)');
   if (c.country) parts.push('Item location: ' + c.country);
   if (c.conditionIds) parts.push('Condition: ' + c.conditionIds.join(', '));
+  if (c.titleIncludes) parts.push('Title requires: ' + c.titleIncludes.join(', '));
+  if (c.titleExcludes) parts.push('Title excludes: ' + c.titleExcludes.join(', '));
   return parts.join(' · ');
 }

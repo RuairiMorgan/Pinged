@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createEbayClient } from './ebayClient.mjs';
-import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
+import { normalizeEbayCriteria, providerEbayCriteria, matchesTitlePhrases } from '../src/ebayCriteria.js';
 
 let defaultClient;
 const PAGE_SIZE = 50;
@@ -82,7 +82,7 @@ export function createEbayScanPool({ client, now = Date.now } = {}) {
   return Object.freeze({
     async scan(keyword, criteria) {
       if (typeof keyword !== 'string' || !keyword.trim() || keyword.trim().length > 100) throw new Error('Invalid search query');
-      const filters = normalizeEbayCriteria(criteria);
+      const filters = providerEbayCriteria(criteria);
       const key = JSON.stringify([keyword.trim(), filters]);
       const at = now();
       for (const [k, entry] of scans) {
@@ -112,13 +112,14 @@ export async function checkEbay(keyword, { seen = new Set(), client, scanPool, n
   if (!(seen instanceof Set)) throw new Error('seen must be a Set');
   const filters = normalizeEbayCriteria(criteria ?? { marketplace });
   if (!scanPool) client ??= defaultClient ??= createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET });
+  const providerFilters = providerEbayCriteria(filters);
   const { startedAt, items, total, truncated, pages } = scanPool
-    ? await scanPool.scan(keyword, filters)
-    : await fetchScan(client, keyword, filters, () => now().getTime());
+    ? await scanPool.scan(keyword, providerFilters)
+    : await fetchScan(client, keyword, providerFilters, () => now().getTime());
   const batch = new Set();
   const matches = [];
   const scanned = items.length;
-  let undatedSkipped = 0, duplicateSkipped = 0, olderSkipped = 0, unsafeSkipped = 0, priceSkipped = 0, filterMismatchSkipped = 0, filterEvidenceSkipped = 0;
+  let undatedSkipped = 0, duplicateSkipped = 0, olderSkipped = 0, unsafeSkipped = 0, priceSkipped = 0, filterMismatchSkipped = 0, filterEvidenceSkipped = 0, titleSkipped = 0;
   const cutoff = Date.parse(baselineAt);
   // Apply every Ping's private cutoff and deduplication separately, after
   // the shared public provider scan has completed.
@@ -157,8 +158,9 @@ export async function checkEbay(keyword, { seen = new Set(), client, scanPool, n
     const verified = checkEvidence(filters, evidence);
     if (verified === 'mismatch') { filterMismatchSkipped++; continue; }
     if (verified === 'missing') { filterEvidenceSkipped++; continue; }
+    if (!matchesTitlePhrases(item.title, filters)) { titleSkipped++; continue; }
     matches.push({ id, sourceId: 'ebay', title: item.title, link, summary: validPrice ? String(item.price) + ' ' + item.currency : '', published: Number.isFinite(listedAt) ? new Date(listedAt).toISOString() : null, price: validPrice ? item.price : null, currency: validPrice ? item.currency : null, listingEvidence: evidence });
   }
   return { sourceId: 'ebay', checkedAt: now().toISOString(), status: 'ok', totalEntries: total ?? scanned, matches, truncated, undatedSkipped,
-    scan: { pages, scanned, totalReported: total, truncated, undatedSkipped, duplicateSkipped, olderSkipped, unsafeSkipped, priceSkipped, filterMismatchSkipped, filterEvidenceSkipped } };
+    scan: { pages, scanned, totalReported: total, truncated, undatedSkipped, duplicateSkipped, olderSkipped, unsafeSkipped, priceSkipped, filterMismatchSkipped, filterEvidenceSkipped, titleSkipped } };
 }

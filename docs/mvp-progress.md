@@ -481,3 +481,47 @@ Original branches and V30 remain unchanged.
 Next: rerun CI and Chromium on this revision; arrange owner-authorized live
 Browse probe, real new-listing acceptance and optional device push, then
 plan production persistence/authentication and private hosting.
+
+### 2026-12-21 — Optional private title matching for precise collector searches
+
+Started from authenticated GitHub head `78cd2e48` (all 61 local file blob
+hashes matched, previous CI run 50753916189 passed). Added optional
+Title must include / Title must exclude under More filters. All required
+phrases must appear and no excluded phrase may appear as contiguous whole
+words in the normalized listing title. Unicode normalization, case folding,
+and punctuation-separated words handle e.g. PSA-10 versus PSA 10 without
+matching PSA 100. Canonical ordering/deduplication prevents a no-op edit
+from resetting the baseline. Contradictory, missing, oversized, and
+punctuation-only phrases are rejected. Both fields support up to eight
+phrases, each at most 80 characters. Matching is literal title evidence only;
+it is not verified authenticity, grade, language, population, or a match
+against the full listing description or translations. Tight phrases can
+exclude relevant results.
+
+The local rules survive saved draft reload, account persistence, edits,
+restart and export; each discovery retains the historical rules. Actual
+changes restart the silent baseline while preserving previous discoveries.
+The monitoring panel shows an otherwise-eligible title skip count from
+the last successful scan. Rules never enter the provider request or
+shared scan key/results; Pings with identical provider filters but different
+local title rules can share the underlying scan, then match independently.
+No additional eBay calls or paid feature.
+
+**Verification:** 137 Node tests pass, production Vite build passes and
+diff check passes. New tests verify normalized matching, whole-word
+boundaries, negative terms and contradictory input, independent local
+filters on a shared scan with no extra provider requests, and real local
+HTTP -> simulated Browse -> silent baseline -> new title matches -> edit
+-> historical/current criteria and export. Saved-search tests cover
+title-rule round-trip. Existing dependencies were reused with all 79
+installed version/integrity metadata entries matching the lockfile.
+Extended browser smoke script covers title rule save/reload, editing and
+390px mobile visibility. Python syntax check passed; the system Chromium
+wrapper has no underlying executable and Playwright Chromium is absent,
+so browser execution remains unverified on this revision. Live provider,
+push, hosting and required owner authorization remain unverified. No
+public deployment or spending; original branches and V30 unchanged.
+
+Next: obtain a usable Chromium runtime, rerun smoke tests and new CI,
+improve beta setup and operational recovery/persistence, and verify real
+eBay access when the owner authorizes the production application.

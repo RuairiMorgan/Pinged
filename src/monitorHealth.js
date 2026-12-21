@@ -32,6 +32,7 @@ export function monitorHealth(ping, sourceId) {
     if (scan.undatedSkipped) warnings.push(`${scan.undatedSkipped} listings skipped without a reliable creation date.`);
     if (scan.priceSkipped) warnings.push(`${scan.priceSkipped} listings with missing, invalid or out-of-range price/currency skipped.`);
     if (scan.filterMismatchSkipped) warnings.push(`${scan.filterMismatchSkipped} listings did not match the selected buying option, condition or item location.`);
+    if (scan.titleSkipped) warnings.push(`${scan.titleSkipped} listings did not match your required or excluded title phrases.`);
     if (scan.filterEvidenceSkipped) warnings.push(`${scan.filterEvidenceSkipped} listings skipped because selected filters could not be confirmed from the listing summary.`);
   } else {
     if (check?.truncated) warnings.push('Scan limit reached. Narrow your search to improve coverage.');

@@ -42,7 +42,7 @@ test("source readiness never implies a live connection", () => {
 
 test('search-first drafts preserve actual manually chosen filters and folder across edits', async () => {
   const { createSearchDraft } = await import('../src/alertDrafts.js');
-  const input = { request: 'Find Pikachu under $350', keyword: 'Pikachu PSA 10', ebayCriteria: { maxPrice: 275, country: 'JP', buyingOption: 'FIXED_PRICE', conditionIds: [4000, 3000] }, folder: 'Cards' };
+  const input = { request: 'Find Pikachu under $350', keyword: 'Pikachu PSA 10', ebayCriteria: { maxPrice: 275, country: 'JP', buyingOption: 'FIXED_PRICE', conditionIds: [4000, 3000], titleIncludes: ['PSA 10','1996'], titleExcludes: ['Reprint'] }, folder: 'Cards' };
   const first = createSearchDraft(input);
   assert.equal(first.manualSearch, true);
   assert.equal(first.status, 'draft');
@@ -52,7 +52,10 @@ test('search-first drafts preserve actual manually chosen filters and folder acr
   assert.equal(updated.id, first.id);
   assert.equal(updated.folder, 'Cards');
   assert.equal(updated.ebayCriteria.maxPrice, 300);
-  assert.equal(normalizeAlerts(JSON.parse(JSON.stringify([updated])))[0].manualSearch, true);
+  const restored=normalizeAlerts(JSON.parse(JSON.stringify([updated])))[0];
+  assert.equal(restored.manualSearch,true);
+  assert.deepEqual(restored.ebayCriteria.titleIncludes,['1996','psa 10']);
+  assert.deepEqual(restored.ebayCriteria.titleExcludes,['reprint']);
   assert.throws(() => createSearchDraft({ keyword: '  ' }), /keywords/);
   assert.throws(() => createSearchDraft({ keyword: 'watch', ebayCriteria: { minPrice: 100, maxPrice: 10 } }), /Minimum/);
 });

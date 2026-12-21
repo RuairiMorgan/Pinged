@@ -9,6 +9,7 @@ import { checkFeed } from '../server/monitor.mjs';
 import { createPingService } from '../server/service.mjs';
 import { createApiServer } from '../server/api.mjs';
 import { normalizeEbayCriteria } from '../src/ebayCriteria.js';
+import { monitorHealth } from '../src/monitorHealth.js';
 
 const INTERVAL = 15 * 60_000;
 const filters = { marketplace: 'EBAY_US', minPrice: 50, maxPrice: 350, country: 'JP', buyingOption: 'FIXED_PRICE', conditionIds: [3000] };
@@ -142,4 +143,66 @@ test('real Browse adapter rejects an incomplete first scan, then baselines only 
   phase='new';
   await service.runDue();
   assert.deepEqual((await store.read()).pings[0].inbox.map(x=>x.title),['Pikachu PSA 10 new']);
+});
+
+test('title filters persist through HTTP, skip false matches, retain history and reset baseline on edit', async t => {
+  const directory=await mkdtemp(join(tmpdir(),'pinged-title-rules-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const path=join(directory,'state.json');
+  let clock=Date.parse('2026-12-18T08:00:00Z'),items=[];
+  const queries=[];
+  const at=()=>new Date(clock-1000).toISOString();
+  const listing=(id,title)=>({...item(id,100,at()),title});
+  const ebayClient=createEbayClient({clientId:'mock-id',clientSecret:'mock-secret',now:()=>clock,fetchImpl:async url=>{
+    if(String(url).includes('/oauth2/token'))return response({access_token:'mock',expires_in:7200});
+    queries.push(String(url));
+    return response({total:items.length,itemSummaries:items});
+  }});
+  const makeService=()=>createPingService({store:new FilePollStore(path),now:()=>clock,ebayOnly:true,ebayConfigured:true,checker:(id,key,opts)=>checkFeed(id,key,{...opts,ebayClient,now:()=>new Date(clock)})});
+  const service=makeService(),server=createApiServer({service});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base='http://127.0.0.1:'+server.address().port;
+  const send=(route,method='GET',body)=>fetch(base+'/api/'+route,{method,headers:{'X-Pinged-Client':'1','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  const payload={...input,ebayCriteria:{...filters,titleIncludes:['1996','PSA-10'],titleExcludes:['Reprint','Proxy']}};
+  const bad=await send('pings','POST',{...payload,ebayCriteria:{titleIncludes:['PSA 10'],titleExcludes:['PSA']}});
+  assert.equal(bad.status,400);
+  const created=await send('pings','POST',payload);
+  assert.equal(created.status,201);
+  const ping=await created.json();
+  assert.deepEqual(ping.ebayCriteria.titleExcludes,['proxy','reprint']);
+  await service.runDue();
+  clock+=INTERVAL;
+  items=[
+    listing('match','1996 Pikachu PSA-10'),
+    listing('copy','1996 Pikachu PSA 10 reprint'),
+    listing('wrong','1996 Pikachu PSA 9'),
+    listing('missing','Pikachu PSA 10')
+  ];
+  await makeService().runDue();
+  let record=(await (await send('state')).json()).pings[0];
+  assert.deepEqual(record.inbox.map(x=>x.title),['1996 Pikachu PSA-10']);
+  assert.deepEqual(record.inbox[0].matchedEbayCriteria.titleIncludes,['1996','psa 10']);
+  assert.equal(record.checks.ebay.lastSuccessfulScan.titleSkipped,3);
+  assert.ok(monitorHealth(record,'ebay').warnings.some(w=>w.startsWith('3 listings did not match your required or excluded title phrases')));
+  assert.ok(queries.every(q=>!q.includes('proxy')&&!q.includes('reprint')));
+  const same={...payload,ebayCriteria:{...payload.ebayCriteria,titleIncludes:['psa 10','1996'],titleExcludes:['Proxy','REPRINT']}};
+  const sameResponse=await send('pings/'+ping.id,'PUT',same);
+  assert.equal(sameResponse.status,200);
+  assert.equal((await sameResponse.json()).ebayBaseline,true);
+  // An actual change resets baseline, not history.
+  const changed=await send('pings/'+ping.id,'PUT',{...payload,ebayCriteria:{...payload.ebayCriteria,titleIncludes:['PSA 9'],titleExcludes:['proxy']}});
+  assert.equal(changed.status,200);
+  assert.equal((await changed.json()).ebayBaseline,false);
+  record=(await (await send('state')).json()).pings[0];
+  assert.deepEqual(record.inbox[0].matchedEbayCriteria.titleIncludes,['1996','psa 10']);
+  assert.deepEqual(record.ebayCriteria.titleIncludes,['psa 9']);
+  await service.runDue();
+  assert.equal((await service.snapshot()).pings[0].inbox.length,1);
+  clock+=INTERVAL;
+  items=[listing('new-nine','Pikachu PSA 9'),...items];
+  await service.runDue();
+  const exported=(await (await send('export')).json()).pings[0];
+  assert.deepEqual(exported.inbox.map(x=>x.title),['Pikachu PSA 9','1996 Pikachu PSA-10']);
+  assert.deepEqual(exported.inbox[0].matchedEbayCriteria.titleIncludes,['psa 9']);
 });

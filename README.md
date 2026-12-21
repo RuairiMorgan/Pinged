@@ -90,6 +90,22 @@ at capture time and original search filters separately.
   requests both formats. An explicit buying option, condition or item country
   must agree with returned listing-summary evidence. Missing or conflicting
   evidence is skipped and separately counted; no extra detail calls are used.
+  Optional **Title must include / Title must exclude** rules under More
+  filters run locally against the returned title. Use up to eight
+  comma-separated phrases per field (80 characters per phrase). All
+  required phrases must match and none of the excluded phrases may match.
+  Matching is case-insensitive, with Unicode normalization and whole
+  contiguous words; punctuation separates words. For example, the required
+  phrase `PSA 10` matches `PSA-10`, not `PSA 100` or `PSA10`. Excluding
+  `proxy, reprint` skips titles with those words but does not authenticate
+  a card or detect descriptions, misspellings, or other synonyms. Highly
+  specific phrases can omit relevant listings, especially in languages
+  without spaces. Title rules are saved with the Ping, its discoveries and
+  saved searches; changing a rule creates a new silent baseline. The last
+  successful scan reports how many otherwise eligible titles were skipped.
+  They are not sent to eBay or stored in the shared scan pool: two Pings
+  using different title rules can safely share the same complete provider
+  scan when authorized sharing is enabled.
   Evidence is captured at discovery, not independently authenticated or
   refreshed. Auction prices may change, and price excludes tax and shipping.
   See [eBay's field filter documentation](https://www.developer.ebay.com/api-docs/buy/ref-buy-browse-filters.html).

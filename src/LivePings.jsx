@@ -21,7 +21,9 @@ const formFilters = (criteria = {}) => ({
   maxPrice: criteria.maxPrice == null ? '' : String(criteria.maxPrice),
   country: criteria.country || '',
   buyingOption: criteria.buyingOption || '',
-  conditionIds: criteria.conditionIds?.join(', ') || ''
+  conditionIds: criteria.conditionIds?.join(', ') || '',
+  titleIncludes: criteria.titleIncludes?.join(', ') || '',
+  titleExcludes: criteria.titleExcludes?.join(', ') || ''
 });
 const toCriteria = filters => normalizeEbayCriteria({
   marketplace: filters.marketplace,
@@ -29,8 +31,12 @@ const toCriteria = filters => normalizeEbayCriteria({
   ...(filters.maxPrice !== '' ? { maxPrice: Number(filters.maxPrice) } : {}),
   ...(filters.country.trim() ? { country: filters.country.trim().toUpperCase() } : {}),
   ...(filters.buyingOption ? { buyingOption: filters.buyingOption } : {}),
-  ...(filters.conditionIds.trim() ? { conditionIds: filters.conditionIds.split(',').map(s => Number(s.trim())) } : {})
+  ...(filters.conditionIds.trim() ? { conditionIds: filters.conditionIds.split(',').map(s => Number(s.trim())) } : {}),
+  ...(filters.titleIncludes.trim() ? { titleIncludes: filters.titleIncludes.split(',').map(s => s.trim()) } : {}),
+  ...(filters.titleExcludes.trim() ? { titleExcludes: filters.titleExcludes.split(',').map(s => s.trim()) } : {})
 });
+
+const hasAdvancedCriteria = criteria => Boolean(criteria?.conditionIds?.length || criteria?.titleIncludes?.length || criteria?.titleExcludes?.length);
 
 function CheckHealth({ ping, sourceId, sourceName }) {
   const health = monitorHealth(ping, sourceId);
@@ -87,7 +93,7 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
       const nextFolder = plan.folder || (plan.category === 'collectibles' ? 'Collectibles' : 'Discoveries');
       setFolder(nextFolder); setDelivery('silent'); setEditingId(null);
       setManualDraftId(draft.manualSearch ? draft.id : null); setAcknowledgeUnverified(false);
-      setAdvancedOpen(Boolean((plan.request && plan.request !== plan.keyword) || plan.ebayCriteria?.conditionIds?.length || nextFolder !== 'Discoveries'));
+      setAdvancedOpen(Boolean((plan.request && plan.request !== plan.keyword) || hasAdvancedCriteria(plan.ebayCriteria) || nextFolder !== 'Discoveries'));
       setError(''); setFormNotice('');
     } catch (reason) { setError('This saved search needs manual review: ' + reason.message); }
     finally { onDraftConsumed?.(); }
@@ -148,7 +154,7 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
     setRequest(p.request === nextKeyword ? '' : p.request); setKeyword(nextKeyword);
     setFolder(p.folder); setFilters(formFilters(proposal ? proposal.ebayCriteria : p.ebayCriteria));
     setPriceReview(Boolean(proposal?.requiresPriceReview)); setDelivery(p.delivery);
-    setAdvancedOpen(Boolean(p.request !== nextKeyword || p.ebayCriteria?.conditionIds?.length || p.folder !== 'Discoveries'));
+    setAdvancedOpen(Boolean(p.request !== nextKeyword || hasAdvancedCriteria(proposal ? proposal.ebayCriteria : p.ebayCriteria) || p.folder !== 'Discoveries'));
     setAcknowledgeUnverified(false); setError(''); setFormNotice('');
     document.getElementById('search-form-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -177,10 +183,13 @@ export default function LivePings({ tab, draft, accountId, onSaveSearch, onDraft
             <label>Delivery<select value={delivery} onChange={event => setDelivery(event.target.value)}><option value="silent">Silent Ping · inbox only</option><option value="push" disabled={!state?.notifications.push || !state?.notifications.devices}>{state?.notifications.push ? "Push · browser notification" : "Push · not configured yet"}</option></select></label>
           </div>
           {priceReview && <p className="notice price-review" role="status">Confirm a price in the selected currency. No automatic currency conversion has been applied.</p>}
-          <button type="button" className="advanced-toggle" aria-expanded={advancedOpen} aria-controls="advanced-filters" onClick={() => setAdvancedOpen(open => !open)}>{advancedOpen ? '−' : '+'} More filters{!advancedOpen && (filters.conditionIds || folder !== 'Discoveries' || request) ? ' · configured' : ''}</button>
+          <button type="button" className="advanced-toggle" aria-expanded={advancedOpen} aria-controls="advanced-filters" onClick={() => setAdvancedOpen(open => !open)}>{advancedOpen ? '−' : '+'} More filters{!advancedOpen && (filters.conditionIds || filters.titleIncludes || filters.titleExcludes || folder !== 'Discoveries' || request) ? ' · configured' : ''}</button>
           <div className="advanced-filters" id="advanced-filters" hidden={!advancedOpen}>
             <label>eBay condition IDs (optional)<input placeholder="Any · comma-separated IDs" value={filters.conditionIds} onChange={e => setField('conditionIds', e.target.value)} /></label>
             <label>Folder<input value={folder} maxLength={60} onChange={e => setFolder(e.target.value)} /></label>
+            <label>Title must include (optional)<input maxLength={656} placeholder="e.g. PSA 10, 1996" value={filters.titleIncludes} onChange={e => setField('titleIncludes', e.target.value)} aria-describedby="title-filter-help" /></label>
+            <label>Title must exclude (optional)<input maxLength={656} placeholder="e.g. proxy, reprint" value={filters.titleExcludes} onChange={e => setField('titleExcludes', e.target.value)} aria-describedby="title-filter-help" /></label>
+            <p className="helper-text title-filter-help" id="title-filter-help">Up to eight comma-separated phrases per field. All required phrases and none of the excluded phrases must appear as whole words in the listing title. Case is ignored and punctuation separates words (PSA-10 matches PSA 10). Title filters do not verify authenticity, grade or year.</p>
             <label className="original-request-field">Original request (optional)<input value={request} maxLength={1000} onChange={e => { setRequest(e.target.value); setAcknowledgeUnverified(false); }} placeholder="Defaults to your search keywords" /></label>
           </div>
           {unverifiedRequirements.length > 0 && <div className="notice search-limit-notice review-confirm"><strong>Review these limitations</strong><ul>{unverifiedMessages(unverifiedRequirements).map(message => <li key={message}>{message}</li>)}</ul><label className="review-choice"><input type="checkbox" checked={acknowledgeUnverified} onChange={event => setAcknowledgeUnverified(event.target.checked)} required /> I understand. Monitor the listing criteria only; I will verify the other requirements myself.</label></div>}

@@ -27,7 +27,7 @@ function scanSummary(scan) {
     !Number.isInteger(scan.scanned) || scan.scanned < 0 || scan.scanned > 250) return null;
   const summary = { pages: scan.pages, scanned: scan.scanned,
     totalReported: Number.isSafeInteger(scan.totalReported) && scan.totalReported >= 0 ? scan.totalReported : null, truncated: scan.truncated === true };
-  for (const key of ['undatedSkipped', 'duplicateSkipped', 'olderSkipped', 'unsafeSkipped', 'priceSkipped', 'filterMismatchSkipped', 'filterEvidenceSkipped']) {
+  for (const key of ['undatedSkipped', 'duplicateSkipped', 'olderSkipped', 'unsafeSkipped', 'priceSkipped', 'filterMismatchSkipped', 'filterEvidenceSkipped', 'titleSkipped']) {
     summary[key] = Number.isInteger(scan[key]) && scan[key] >= 0 && scan[key] <= scan.scanned ? scan[key] : 0;
   }
   return summary;

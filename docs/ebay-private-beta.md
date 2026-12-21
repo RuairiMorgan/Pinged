@@ -52,6 +52,11 @@ All credential and provider/device steps below require owner authorization.
   activating it, refresh, reopen it and confirm the exact filters remain.
   Verify no active slot was used. Try the optional sentence-to-filter helper
   and review its proposed filters in that same setup form.
+- [ ] Under More filters, require `1996, PSA 10` and exclude
+  `proxy, reprint` on a collectible search. Save, reload, edit, and confirm
+  the rules and skipped-title scan count. Compare to real returned titles;
+  changing local rules starts a new baseline, not a retrospective alert.
+  Matching titles do not establish real grading or authenticity.
 - [ ] Review a request such as “Pikachu PSA 10 population below 100 under
   $350 including shipping to Korea.” Verify that neither population nor a
   delivered budget is inferred as a listing-price filter, destinations are not
