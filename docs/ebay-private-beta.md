@@ -8,6 +8,7 @@ All credential and provider/device steps below require owner authorization.
 
 - [ ] Pull the latest `ebay-only-v1` revision; record the commit.
 - [ ] `npm ci && npm test && npm run build` succeed.
+- [ ] Run `npm run doctor` in the project directory. Confirm local start prerequisites and understand that the offline report does not prove live service capability.
 - [ ] Run `python scripts/browser-smoke.py` with Python Playwright and Chromium.
 - [ ] Keep original branches and the deployed V30 site unchanged.
 - [ ] Confirm one local server/probe owns the data directory at a time. A
@@ -31,6 +32,7 @@ All credential and provider/device steps below require owner authorization.
   public Browse scans before enabling `PINGED_EBAY_SHARE_SCANS=1`. Verify the
   30-second window under real quota and demand;
   no account-specific history may be shared.
+- [ ] With the app stopped, run `npm run doctor -- --require-live`. Confirm configured credentials are reported present-unverified and local live-probe prerequisites are met; the command must never make an eBay call or print secret values.
 - [ ] With the app stopped, run `npm run verify:ebay -- "Pikachu PSA 10"`.
   It should report an authenticated single-page result, not necessarily a
   nonzero count. Record status/count only; no private credentials or tokens.
@@ -87,6 +89,7 @@ All credential and provider/device steps below require owner authorization.
 - [ ] Generate/store an authorized persistent VAPID keypair outside Git.
   Configure `PINGED_VAPID_PUBLIC_KEY`, `PINGED_VAPID_PRIVATE_KEY` and
   `PINGED_VAPID_SUBJECT` in the local server environment.
+- [ ] With account mode enabled, run the offline doctor and confirm the VAPID keypair is configured-unverified, not merely two separate syntactically valid keys.
 - [ ] Connect a real browser via the dashboard; explicitly choose push for one
   suitable Ping. Confirm permission is granted and no sensitive item title
   appears on the lock screen.

@@ -1,3 +1,5 @@
+import { validateEbayQuotaLimits } from './localSettings.mjs';
+
 // Local operator-defined circuit breaker; these are not eBay's published limits.
 // A single, durable store is shared by all accounts using one application key.
 const MINUTE = 60_000;
@@ -22,8 +24,7 @@ export function retryAfterAt(header, now) {
 
 export function createEbayQuota({ store, now = Date.now, dailyLimit = 1000, minuteLimit = 30 } = {}) {
   if (!store?.transaction || !store?.read) throw new Error('eBay quota store required');
-  if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 10000 ||
-    !Number.isInteger(minuteLimit) || minuteLimit < 1 || minuteLimit > 300) throw new Error('Invalid local eBay request limits');
+  validateEbayQuotaLimits({ dailyLimit, minuteLimit });
   const clock = () => {
     const at = now();
     if (!Number.isSafeInteger(at) || at < 0 || at > MAX_DATE - DAY) throw new Error('Invalid quota clock');

@@ -1,4 +1,4 @@
-import { createHash, randomUUID, ECDH } from 'node:crypto';
+import { createHash, randomUUID, ECDH, createECDH } from 'node:crypto';
 import { request as httpsRequest } from 'node:https';
 import webpush from 'web-push';
 import { resolvePinnedIPv4 } from './safeFeedFetch.mjs';
@@ -19,11 +19,36 @@ export function validateSubscription(input) {
   return { endpoint: url.href, keys: { p256dh, auth } };
 }
 
+// Validate the actual keypair locally, rather than only checking each key's
+// format. Error messages never include the contact address or supplied keys.
+export function validateVapidConfig(config) {
+  try {
+    const { publicKey, privateKey, subject } = config;
+    if (typeof publicKey !== 'string' || !/^[A-Za-z0-9_-]{87}$/.test(publicKey) ||
+        typeof privateKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(privateKey) ||
+        typeof subject !== 'string' || !subject || subject.length > 512 || subject.trim() !== subject ||
+        /[\x00-\x1f\x7f]/.test(subject)) throw new Error();
+    const pub = Buffer.from(publicKey, 'base64url'), priv = Buffer.from(privateKey, 'base64url');
+    if (pub.length !== 65 || priv.length !== 32 || pub.toString('base64url') !== publicKey || priv.toString('base64url') !== privateKey) throw new Error();
+    const curve = createECDH('prime256v1');
+    curve.setPrivateKey(priv);
+    if (!curve.getPublicKey().equals(pub)) throw new Error();
+    const contact = new URL(subject);
+    if (!['https:', 'mailto:'].includes(contact.protocol) || contact.username || contact.password ||
+        (contact.protocol === 'https:' && (!contact.hostname || contact.hostname === 'localhost')) ||
+        (contact.protocol === 'mailto:' && !contact.pathname)) throw new Error();
+    // Signing is entirely local; provider acceptance remains unverified.
+    webpush.getVapidHeaders('https://fcm.googleapis.com', subject, publicKey, privateKey, 'aes128gcm');
+  } catch {
+    throw new Error('Invalid VAPID configuration. Check the matching public/private keypair and contact subject.');
+  }
+}
+
 // web-push handles RFC payload encryption and VAPID signing. Our transport pins
 // public DNS, validates TLS against the original provider and never follows redirects.
 export function createPushSender(config, { resolveAddress = resolvePinnedIPv4, request = httpsRequest } = {}) {
   // Validate configuration before advertising push capability; no network request.
-  webpush.getVapidHeaders('https://fcm.googleapis.com', config.subject, config.publicKey, config.privateKey, 'aes128gcm');
+  validateVapidConfig(config);
   return async (subscription, payload) => {
     const valid = validateSubscription(subscription);
     const details = webpush.generateRequestDetails(valid, JSON.stringify(payload), { TTL: 3600, urgency: 'normal', contentEncoding: 'aes128gcm', vapidDetails: config });

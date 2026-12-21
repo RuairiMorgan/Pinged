@@ -14,6 +14,7 @@ Requires Node.js 20+.
 npm ci
 npm test
 npm run build
+npm run doctor
 npm start
 # http://127.0.0.1:8787
 ```
@@ -23,6 +24,23 @@ using an authorized eBay production developer application. Never commit
 credentials, paste them into the UI, or include them in logs. Without credentials,
 Pinged can save and edit Pings but source checks cannot succeed; the dashboard
 discloses this state. Configuration alone is not proof of access.
+
+### Offline readiness check
+
+Run `npm run doctor` before starting a local preview, or
+`npm run doctor -- --require-live` before the separate authorized eBay
+probe. This command makes **no network requests and writes no state**.
+It reports Node/dependency resolution, the presence (not freshness) of
+the built index, the data directory's apparent accessibility and writer
+lock, local numeric budget/polling settings, account/sharing flags,
+credential presence, and local VAPID keypair validity. It prints no
+credentials, account data, contact subject, provider responses, or
+lock-file contents. `--require-live` returns a nonzero exit status when
+local live-probe prerequisites are missing; it does not test real API
+authorization, scope, quotas, or notifications. A passing local start
+check does not reserve the port, validate stored data, or establish that
+the dashboard works in a browser. Fix reported partial/invalid
+configuration rather than treating the unused fields as connected.
 
 For an operator-authorized, read-only live probe, after configuring the
 credentials **stop the local server first**, then run:
@@ -174,7 +192,10 @@ service on a public reverse proxy or shared host.
 Optional Web Push requires a persistent operator-managed VAPID key pair,
 `PINGED_VAPID_PUBLIC_KEY`, `PINGED_VAPID_PRIVATE_KEY`, and
 `PINGED_VAPID_SUBJECT`, plus an explicitly connected browser. No keys are
-generated or activated by default. Push discovery jobs are durable and retry,
+generated or activated by default. The configured VAPID public and private
+keys must be a matching P-256 keypair; the preflight and sender validate
+that locally without echoing the keys or contact subject. Provider and
+device acceptance remain separate gates. Push discovery jobs are durable and retry,
 and provider acceptance does not prove display on a device. Actual device
 notification display is unverified. Silent inbox delivery is the default.
 

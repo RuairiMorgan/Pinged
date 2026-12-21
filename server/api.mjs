@@ -11,6 +11,7 @@ import { createEbayClient } from './ebayClient.mjs';
 import { createEbayScanPool } from './ebayMonitor.mjs';
 import { checkFeed } from './monitor.mjs';
 import { acquireLocalDataLock, LocalDataLockedError } from './localDataLock.mjs';
+import { readLocalQuotaLimits, readPollMinutes } from './localSettings.mjs';
 
 const json = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value)); };
 async function body(req) {
@@ -93,16 +94,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // process and one persisted ledger cover all local account workspaces.
   const quota = createEbayQuota({
     store: new FilePollStore(resolve('data/ebay-quota.json')),
-    dailyLimit: Number(process.env.PINGED_EBAY_DAILY_BUDGET ?? 1000),
-    minuteLimit: Number(process.env.PINGED_EBAY_MINUTE_BUDGET ?? 30)
+    ...readLocalQuotaLimits()
   });
   const ebayClient = createEbayClient({ clientId: process.env.PINGED_EBAY_CLIENT_ID, clientSecret: process.env.PINGED_EBAY_CLIENT_SECRET, quota });
   // Enable shared public results only after confirming authorized API terms.
   const ebayScanPool = process.env.PINGED_EBAY_SHARE_SCANS === '1' ? createEbayScanPool({ client: ebayClient }) : undefined;
   const checker = (sourceId, keyword, options) => checkFeed(sourceId, keyword, { ...options, ebayClient, ebayScanPool });
-  const pollMinutes = Number(process.env.PINGED_EBAY_POLL_MINUTES ?? 15);
-  if (!Number.isInteger(pollMinutes) || pollMinutes < 1 || pollMinutes > 60) throw new Error('Invalid PINGED_EBAY_POLL_MINUTES (1–60)');
-  const pollIntervalMs = pollMinutes * 60_000;
+  const pollIntervalMs = readPollMinutes() * 60_000;
   const accounts = process.env.PINGED_ACCOUNTS === '1' ? createAccounts({ directory: resolve('data'), pushConfig, ebayOnly: true, checker, pollIntervalMs }) : null;
   const service = accounts || createPingService({ store: new FilePollStore(resolve('data/pinged.json')), ebayOnly: true, checker, pollIntervalMs });
   const server = createApiServer(accounts ? { accounts } : { service });

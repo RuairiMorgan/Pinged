@@ -525,3 +525,43 @@ public deployment or spending; original branches and V30 unchanged.
 Next: obtain a usable Chromium runtime, rerun smoke tests and new CI,
 improve beta setup and operational recovery/persistence, and verify real
 eBay access when the owner authorizes the production application.
+
+### 2026-12-21 — Offline private-beta readiness and push keypair validation
+
+Started from committed title-filter revision `6732cde7`; CI run
+50756983248 passed. Added `npm run doctor` with optional
+`--require-live`. The read-only preflight distinguishes local startup
+prerequisites from prerequisites for the explicitly authorized live probe.
+Checks Node/dependency resolution, built index presence (not freshness),
+data directory access and lock presence (no lock acquisition/removal),
+operator budgets/polling, flag syntax, eBay credential presence and
+optional VAPID configuration. Exit status reflects the selected
+prerequisites, never provider access. It never reads account or quota
+contents, writes state, opens a network connection, starts the service,
+or outputs secret values/contact subjects. A missing credential remains
+missing and a present key is unverified. This is not a port reservation,
+storage-integrity check, hosted beta, or provider approval.
+
+Shared numeric quota and poll validation with production CLI entrypoints
+to avoid divergent preflight bounds. Validate the actual VAPID P-256
+public/private keypair by deriving its public key locally; malformed,
+noncanonical or mismatched keys and invalid contact subjects fail with
+a sanitized message before signing/advertising push capability.
+Provider/device acceptance still requires authorized real testing.
+
+**Verification:** 143 Node tests, Vite build, and diff check passed on
+Node 24 with the verified installed dependency tree. Six new targeted
+tests exercise local vs live preflight status, missing build, invalid
+settings, lock/quota preservation, non-directory/broken symlink data
+paths, mismatched push keys, credential/contact redaction, and CLI
+exit status without network/data writes. Ran the offline doctor in
+the workspace: local prerequisites met, live-probe prerequisites not
+met (eBay credentials missing), push disabled. Title-filter browser
+smoke remains pending because Chromium is unavailable; no browser
+or real provider or device acceptance is claimed. Original branches
+and V30 preserved; no new spending, live calls, or deployment.
+
+Next: run the new CI checkpoint, obtain authorized production Browse
+access and device acceptance, and continue accessibility and
+offline backup/production persistence design while live gates remain
+blocked.
