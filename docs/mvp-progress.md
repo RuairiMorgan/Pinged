@@ -565,3 +565,43 @@ Next: run the new CI checkpoint, obtain authorized production Browse
 access and device acceptance, and continue accessibility and
 offline backup/production persistence design while live gates remain
 blocked.
+
+### 2026-12-22 — Offline local backup and staged recovery
+
+Started from branch head `9040789a` (all 65 local source blob hashes verified,
+CI run 50757684455 passed). Added `npm run backup:local` and
+`npm run restore:local` with an explicitly selected new destination.
+Backup uses the same exclusive local writer lock as server/probe, validates
+known committed JSON store shapes, bounds file/bundle sizes, omits session
+tokens/hashes, device subscriptions and queued push jobs, and writes a
+private non-overwriting recovery bundle. Retains account password hashes,
+Pings, discoveries and quota history. SHA-256 content/manifest checks detect
+accidental corruption, not malicious tampering. Bundles are unencrypted and
+must remain private on encrypted storage outside version control; this is
+not a complete data-schema audit. Browser-local saved searches and environment
+secrets are not included.
+
+Restore validates the bundle before creating a new staging directory, never
+overwrites or activates the live store, rejects traversal/duplicate paths,
+and pauses all recovered Pings with silent delivery. Old login sessions
+and devices must be reconnected. A full 24-hour local quota recovery hold
+covers unknown later requests, while retaining longer recorded provider
+cooldowns. Operator must review more recent provider cooldowns before live
+resumption. An incomplete recovery marker prevents server/probe/backup
+startup and is reported by doctor. No network or live data migration.
+
+**Verification:** 149 Node tests, Vite production build, dependency metadata
+verification, npm ls, offline doctor, and browser smoke Python syntax passed.
+Six additional tests use synthetic data, including real local account login
+and actual CLI backup/restore, saved record persistence, writer refusal,
+existing-path safety, checksums and traversal, missing/linked files,
+incomplete recovery, and quota hold preservation. No live user data was
+backed up, restored or transferred. Chromium wrapper still lacks its
+underlying executable and Playwright Chromium is absent; no new browser
+execution claimed. Offline doctor sees local readiness but missing eBay
+credentials and disabled push. No real provider/device calls, public
+deployment, costs or affiliate changes. Original branches and V30 unchanged.
+
+Next: verify CI, rerun Chromium when available, obtain owner-authorized
+production Browse access and device acceptance, and continue secure
+hosted private-beta persistence/deployment design.

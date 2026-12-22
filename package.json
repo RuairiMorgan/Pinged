@@ -10,7 +10,9 @@
     "test": "node --test",
     "start": "node server/api.mjs",
     "verify:ebay": "node server/verifyEbay.mjs",
-    "doctor": "node server/doctor.mjs"
+    "doctor": "node server/doctor.mjs",
+    "backup:local": "node server/localRecovery.mjs backup",
+    "restore:local": "node server/localRecovery.mjs restore"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.7.0",

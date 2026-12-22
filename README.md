@@ -71,6 +71,46 @@ leave it intact. The lock guards these local CLI commands sharing this
 directory, not separate copies of the project, other concurrent writers,
 network storage or multiple hosts.
 
+## Offline local backup and recovery
+
+Stop the server and live probe completely before making a backup. Choose an
+existing private parent directory **outside the project and any synced or
+shared folder**. Never commit, attach, or publish a recovery bundle.
+
+```sh
+npm run backup:local -- /private/path/pinged-backup.json
+npm run restore:local -- /private/path/pinged-backup.json /private/path/recovered-data
+```
+
+The backup takes the exclusive writer lock, reads only known committed JSON
+stores (local Pings, account records, per-account Pings and the quota ledger),
+and never overwrites the destination or edits the source. The bundle is
+**sensitive and not encrypted**: it includes search/inbox history and password
+hashes. It uses owner-only permissions where supported, SHA-256 checksums for
+accidental corruption (not authentication), and bounded input/output sizes.
+Keep it private; use encrypted storage and verified, trusted copies.
+It does not back up browser-local saved searches, app code, environment
+credentials, VAPID keys, or restart a server. Old sessions, device subscriptions,
+queued push jobs and push delivery are intentionally excluded.
+
+Restore validates the bundle before creating a new directory. It refuses
+existing destinations (including the live `data` directory); all recovered
+Pings are paused and set to silent inbox delivery. Sign in again, inspect
+the retained searches and discoveries, reconnect any preferred push devices,
+and manually resume appropriate Pings. A recovery hold conservatively defers
+provider calls for at least 24 hours from restoration, retaining longer
+recorded provider cooldowns: the backup cannot know about later usage or
+cooldowns. Confirm application quota and any more recent provider limits
+before resuming live access. Never use a backup to reset a provider budget.
+
+Only after a successful restore, with all processes stopped and the original
+data safely retained, may an authorized operator manually move the staged
+directory into the project's `data` location. Do not use a staging directory
+containing `.recovery-incomplete`; rerun recovery to a fresh destination.
+Both writer entrypoints and the offline doctor refuse incomplete recovery.
+This is a local offline recovery drill, not a production backup service,
+full schema audit, encrypted backup, or multi-host disaster-recovery design.
+
 ## Inbox browsing
 
 Search retained discoveries locally by title, matched keyword, original

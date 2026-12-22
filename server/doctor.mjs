@@ -25,6 +25,8 @@ async function dataStatus(root) {
       target=root;
     }
     await access(target, constants.R_OK | constants.W_OK | constants.X_OK);
+    try { await lstat(resolve(directory, '.recovery-incomplete')); return 'recovery-incomplete'; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
     try { await lstat(resolve(directory, '.pinged-writer.lock')); return 'locked'; }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     return 'accessible-unlocked';

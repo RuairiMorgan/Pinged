@@ -15,6 +15,13 @@ All credential and provider/device steps below require owner authorization.
   concurrent command must fail before touching quota or making any request.
   Review the crash-recovery instructions; do not remove a live writer lock
   or quota ledger.
+- [ ] Practice offline local backup and recovery with synthetic accounts,
+  filters, saved discoveries and a quota ledger. Verify staging never
+  overwrites live data, old sessions/device jobs are absent, all restored
+  Pings remain paused, and the recovery quota hold is honored. Keep actual
+  recovery bundles private and encrypted at rest; browser-local drafts are
+  not included. Do not activate recovered data or make provider calls as
+  part of the drill.
 
 ## Gate 2 — Real eBay access (not yet verified)
 
